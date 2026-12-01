@@ -133,3 +133,25 @@ D `game` · E `context` · F `temporal`。
 - [算法结构](https://github.com/ZQU-Foray/foray_docs/blob/main/algorithm_structure.md)
 - [仓库结构](https://github.com/ZQU-Foray/foray_docs/blob/main/repository_structure.md)
 - [组织贡献指南](https://github.com/ZQU-Foray/.github/blob/main/CONTRIBUTING.md)
+
+## 单模型入口（解耦版，对照实现）
+
+本分支新增 SingleDetector：一份 YOLO-pose 权重同时输出颜色与兵种，默认不替换 DualDetector。
+
+### 输出契约
+
+ONNX 输出形状仍为 [1,20,N]：通道 0..3 是框，4..7 是四个独立二分类概率 [红, 蓝, 哨兵, 步兵]，
+8..19 是四个角点 (x,y,visibility)。解码时颜色取 p(红)/p(蓝) 的赢家，兵种取 p(哨兵)/p(步兵) 的赢家，
+候选置信度取两个赢家概率的较小值；class_id = 2*color + kind，与 ArmorDetection 语义保持一致。
+
+### 输入尺寸
+
+构造函数支持矩形输入：SingleDetector(model, threads, width, height)。
+宽高比与模型一致时（例如 1440x1080 相机画面配 768x576 输入）letterbox 退化为普通缩放，不产生 padding。
+相机调试工具新增 --input-width/--input-height。
+
+### 训练侧
+
+颜色/兵种解耦由 02_train/factorized_loss.py 覆写 PoseLoss26 的分类损失实现；
+框与角点分配仍使用 4 类联合标签，box/pose/dfl 损失不变。详见 docs/CONTRACT_factorized_v2.md。
+

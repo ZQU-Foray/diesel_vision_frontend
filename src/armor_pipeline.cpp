@@ -1,6 +1,7 @@
 #include "diesel_vision_frontend/armor_pipeline.hpp"
 #include "diesel_vision_frontend/dual_detector.hpp"
 #include "diesel_vision_frontend/pnp_solver.hpp"
+#include "diesel_vision_frontend/single_detector.hpp"
 // 调用层 调用 detect 和 pnp
 
 namespace diesel_vision_frontend {
@@ -49,6 +50,23 @@ VisionFrameResult process_armor_frame(DualDetector &detector,
       process_armor_solver(detections.armors, solver, small_armor_size);
 
   return frame_result;
+}
+
+// 单模型入口：SingleDetector 直接给出 ArmorDetection，配对阶段不存在，
+// 因此与双模型入口在同一张图上只差“检测来源”，PnP 段完全复用。
+VisionFrameResult process_armor_frame(SingleDetector &detector,
+                                      const Solver &solver,
+                                      const ArmorSize &small_armor_size,
+                                      const cv::Mat &bgr_img) {
+  const auto detections = detector.detect(bgr_img);
+  return process_armor_solver(detections.armors, solver, small_armor_size);
+}
+
+VisionFrameResult process_armor_images(SingleDetector &detector,
+                                       const Solver &solver,
+                                       const ArmorSize &small_armor_size,
+                                       const cv::Mat &bgr_img) {
+  return process_armor_frame(detector, solver, small_armor_size, bgr_img);
 }
 
 } // namespace diesel_vision_frontend

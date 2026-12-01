@@ -3,6 +3,7 @@
 
 #include "diesel_vision_frontend/dual_detector.hpp"
 #include "diesel_vision_frontend/pnp_solver.hpp"
+#include "diesel_vision_frontend/single_detector.hpp"
 namespace diesel_vision_frontend {
 // 装甲板识别结果
 struct ArmorObservation {
@@ -26,6 +27,20 @@ VisionFrameResult process_armor_frame(DualDetector &detector,
                                       const Solver &solver,
                                       const ArmorSize &small_armor_size,
                                       const cv::Mat &bgr_img);
+
+// 单模型对照入口：SingleDetector 已直接解出 color/id/corners，
+// 不再需要同帧配对；PnP 与 DualDetector 入口共用 process_armor_solver。
+VisionFrameResult process_armor_frame(SingleDetector &detector,
+                                      const Solver &solver,
+                                      const ArmorSize &small_armor_size,
+                                      const cv::Mat &bgr_img);
+
+// images 级等价入口：与上面两个 process_armor_frame 语义完全一致，
+// 仅提供按“图像列表/图像入口”命名的调用点，内部直接转发。
+VisionFrameResult process_armor_images(SingleDetector &detector,
+                                       const Solver &solver,
+                                       const ArmorSize &small_armor_size,
+                                       const cv::Mat &bgr_img);
 
 // 后续优化的(装甲板类型 全小!)(时间戳的采集)
 

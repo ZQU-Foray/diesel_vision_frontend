@@ -29,6 +29,8 @@ add_library(${PROJECT_NAME} SHARED
     src/armor_pipeline.cpp
     src/pattern_match.cpp
     src/dual_detector.cpp
+    src/detector_common.cpp
+    src/single_detector.cpp
     src/sp_lightbar_geometry.cpp
     src/detector_registry.cpp
     src/armor_detector.cpp
@@ -94,6 +96,10 @@ if(BUILD_TESTING)
 
     ament_add_gtest(test_armor_detector test/test_armor_detector.cpp)
     target_link_libraries(test_armor_detector ${PROJECT_NAME})
+    # 单模型对照前端：纯函数（类别映射/letterbox/解码+NMS）常跑，
+    # 真实 ONNX 形状与推理仅在 FORAY_TEST_SINGLE_ONNX 指向文件时执行。
+    ament_add_gtest(test_single_detector test/test_single_detector.cpp)
+    target_link_libraries(test_single_detector ${PROJECT_NAME})
 
 endif()
 

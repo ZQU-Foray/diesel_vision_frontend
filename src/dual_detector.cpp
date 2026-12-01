@@ -1,7 +1,8 @@
 #include "diesel_vision_frontend/dual_detector.hpp"
 
+#include "detector_common.hpp"
+
 #include <onnxruntime_cxx_api.h>
-#include <opencv2/imgproc.hpp>
 
 #include <algorithm>
 #include <array>
@@ -21,84 +22,15 @@ ArmorColor pose_class_to_armor_color(int class_id) {
   throw std::invalid_argument("Pose color class must be 0 (red) or 1 (blue)");
 }
 
-namespace {
-
-constexpr int kSide = 640;
-constexpr float kConfidence = 0.25F;
-constexpr float kNmsIou = 0.5F;
-using Clock = std::chrono::steady_clock;
-
-double elapsed_ms(Clock::time_point begin) {
-  return std::chrono::duration<double, std::milli>(Clock::now() - begin)
-      .count();
-}
-
-Ort::SessionOptions session_options(int intra_op_threads) {
-  if (intra_op_threads < 0)
-    throw std::invalid_argument("intra_op_threads must be nonnegative");
-  Ort::SessionOptions options;
-  if (intra_op_threads > 0)
-    options.SetIntraOpNumThreads(intra_op_threads);
-  return options;
-}
-
-struct Candidate {
-  cv::Rect2f box;
-  float score = 0.0F;
-  int cls = -1;
-  std::array<cv::Point2f, 4> points{};
-  std::array<float, 4> visibility{};
-};
-
-float overlap(const cv::Rect2f &a, const cv::Rect2f &b) {
-  const float area = (a & b).area();
-  const float total = a.area() + b.area() - area;
-  return total > 0.0F ? area / total : 0.0F;
-}
-
-std::vector<Candidate> suppress(std::vector<Candidate> candidates) {
-  std::sort(
-      candidates.begin(), candidates.end(),
-      [](const Candidate &a, const Candidate &b) { return a.score > b.score; });
-  std::vector<Candidate> kept;
-  for (const auto &candidate : candidates) {
-    const bool duplicate =
-        std::any_of(kept.begin(), kept.end(), [&](const Candidate &prior) {
-          return overlap(candidate.box, prior.box) > kNmsIou;
-        });
-    if (!duplicate)
-      kept.push_back(candidate);
-  }
-  return kept;
-}
-
-std::vector<float> prepare(const cv::Mat &bgr, float &scale, int side) {
-  scale = std::min(static_cast<float>(side) / bgr.cols,
-                   static_cast<float>(side) / bgr.rows);
-  cv::Mat resized, rgb;
-  cv::resize(bgr, resized,
-             cv::Size(cvRound(bgr.cols * scale), cvRound(bgr.rows * scale)));
-  cv::Mat canvas(side, side, CV_8UC3, cv::Scalar(114, 114, 114));
-  resized.copyTo(canvas(cv::Rect(0, 0, resized.cols, resized.rows)));
-  cv::cvtColor(canvas, rgb, cv::COLOR_BGR2RGB);
-  std::vector<float> tensor(static_cast<std::size_t>(3) * side * side);
-  const std::size_t plane = static_cast<std::size_t>(side) * side;
-  float *red = tensor.data();
-  float *green = red + plane;
-  float *blue = green + plane;
-  for (int y = 0; y < side; ++y) {
-    const auto *row = rgb.ptr<cv::Vec3b>(y);
-    const std::size_t offset = static_cast<std::size_t>(y) * side;
-    for (int x = 0; x < side; ++x) {
-      red[offset + x] = row[x][0] / 255.0F;
-      green[offset + x] = row[x][1] / 255.0F;
-      blue[offset + x] = row[x][2] / 255.0F;
-    }
-  }
-  return tensor;
-}
-
-} // namespace
+// prepare / NMS / 计时 / SessionOptions 已抽到 detector_common（单模型共用），
+// 本文件解码循环与配对逻辑保持原有数值行为。
+using detail::Candidate;
+using detail::Clock;
+using detail::elapsed_ms;
+using detail::kConfidence;
+using detail::prepare;
+using detail::session_options;
+using detail::suppress;
 
 class DualDetector::Model {
 public:

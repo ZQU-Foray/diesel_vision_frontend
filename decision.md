@@ -249,3 +249,19 @@ Reason: 编译期注册无新依赖、可在单测里直接验证；配置与实
 Source: 迁移计划 I5（dev_task `vision-front-backend-split`）；`test/test_detector_registry.cpp` 用假检测器验证「一个实现 + 一行注册 + 一段配置」即可接入。
 
 Rejected: 运行时 `dlopen` 插件（新增依赖、跨平台与符号可见性问题）；用 `std::variant` 枚举所有目标类型（每加一类都要改核心头与所有消费方）；YAML 配置（为一行配置引入 yaml-cpp）。
+Date: 2026-12-01
+
+Context: 双模型（颜色/角点 + 图案）在红步兵验证段出现 82/144 的类别错误；把颜色与兵种合成 4 类联合分类后，
+每一类分到的样本更少，少数类进一步被稀释。
+
+Decision: 新增单模型 SingleDetector 作为并列入口（不替换 DualDetector）：一份 YOLO-pose 权重输出
+四个独立二分类通道 [红, 蓝, 哨兵, 步兵]，解码时颜色/兵种各自取赢家，置信度取两者较小值；
+同时支持矩形输入（宽高比一致时无 padding）。训练侧由 02_train/factorized_loss.py 覆写 PoseLoss26 的分类损失，
+框/角点分配与 box/pose/dfl 损失保持不变。
+
+Reason: 让颜色与兵种各自使用全部样本，缓解少数类被稀释；Default 入口与既有双模型链路保持不变，便于同图 A/B。
+
+Alternatives: 继续 4 类联合训练（已验证少数类欠拟合）。
+
+Rejected: 直接替换默认入口（缺少实车 A/B 与批量回归）。
+

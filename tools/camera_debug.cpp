@@ -1,5 +1,6 @@
 #include "diesel_vision_frontend/armor_pipeline.hpp"
 #include "diesel_vision_frontend/dual_detector.hpp"
+#include "diesel_vision_frontend/single_detector.hpp"
 
 #include <MvCameraControl.h>
 #include <opencv2/highgui.hpp>
@@ -21,11 +22,14 @@ namespace {
 struct Options {
   std::string pose_model;
   std::string pattern_model;
+  std::string single_model;
   std::string calibration;
   float armor_width_mm = 0.0F;
   float armor_height_mm = 0.0F;
   int camera_index = 0;
   int threads = 0;
+  int input_width = 640;
+  int input_height = 640;
 };
 
 void check_mvs(int status, const char *action) {
@@ -37,18 +41,33 @@ void check_mvs(int status, const char *action) {
   }
 }
 
+void print_usage() {
+  std::cout
+      << "Usage:\n"
+         "  dual mode   : diesel_vision_frontend_camera_debug --pose-model FILE "
+         "--pattern-model FILE [options]\n"
+         "  single mode : diesel_vision_frontend_camera_debug --single-model FILE "
+         "[options]\n"
+         "\n"
+         "--single-model is mutually exclusive with --pose-model/"
+         "--pattern-model; pick exactly one mode.\n"
+         "\n"
+         "Options:\n"
+         "  [--calibration FILE --armor-width-mm MM --armor-height-mm MM]\n"
+         "  [--camera-index N] [--threads N]\n"
+         "  [--input-width W --input-height H]  单模型输入尺寸，默认 640x640\n"
+         "  [--help]\n"
+         "\n"
+         "No serial port, gimbal command, tracking or firing is used. "
+         "Press q/Esc to quit.\n";
+}
+
 Options parse_args(int argc, char **argv) {
   Options options;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--help") {
-      std::cout
-          << "Usage: diesel_vision_frontend_camera_debug --pose-model FILE "
-             "--pattern-model FILE "
-             "[--calibration FILE --armor-width-mm MM --armor-height-mm MM] "
-             "[--camera-index N] [--threads N]\n"
-             "No serial port, gimbal command, tracking or firing is used. "
-             "Press q/Esc to quit.\n";
+      print_usage();
       std::exit(0);
     }
     if (i + 1 >= argc) {
@@ -59,6 +78,8 @@ Options parse_args(int argc, char **argv) {
       options.pose_model = value;
     else if (arg == "--pattern-model")
       options.pattern_model = value;
+    else if (arg == "--single-model")
+      options.single_model = value;
     else if (arg == "--calibration")
       options.calibration = value;
     else if (arg == "--armor-width-mm")
@@ -69,13 +90,32 @@ Options parse_args(int argc, char **argv) {
       options.camera_index = std::stoi(value);
     else if (arg == "--threads")
       options.threads = std::stoi(value);
+    else if (arg == "--input-width")
+      options.input_width = std::stoi(value);
+    else if (arg == "--input-height")
+      options.input_height = std::stoi(value);
     else
-      throw std::runtime_error("unknown option: " + arg);
+      throw std::runtime_error("unknown option: " + arg +
+                               " (see --help for the two supported modes)");
   }
-  if (options.pose_model.empty() || options.pattern_model.empty() ||
-      options.camera_index < 0 || options.threads < 0) {
-    throw std::runtime_error("two model paths are required; camera "
-                             "index/threads must be non-negative");
+  const bool single_mode = !options.single_model.empty();
+  const bool dual_mode =
+      !options.pose_model.empty() || !options.pattern_model.empty();
+  if (single_mode && dual_mode) {
+    throw std::runtime_error(
+        "--single-model is mutually exclusive with --pose-model/"
+        "--pattern-model: choose single-model or the two-model pair");
+  }
+  if (!single_mode && (options.pose_model.empty() ||
+                       options.pattern_model.empty())) {
+    throw std::runtime_error(
+        "either --single-model FILE, or both --pose-model and "
+        "--pattern-model are required");
+  }
+  if (options.camera_index < 0 || options.threads < 0 ||
+      options.input_width <= 0 || options.input_height <= 0) {
+    throw std::runtime_error(
+        "camera index/threads must be non-negative; input size must be positive");
   }
   const bool has_size = std::isfinite(options.armor_width_mm) &&
                         std::isfinite(options.armor_height_mm) &&
@@ -211,6 +251,54 @@ Calibration load_calibration(const std::string &path) {
   return cal;
 }
 
+// 双模型与单模型的检测结果在这里归一成同一份显示数据源，
+// 画框与 PnP 展示代码不必知道当前跑的是哪条前端。
+struct DetectedView {
+  std::string mode_label;
+  std::vector<std::string> panel_lines;
+  std::vector<diesel_vision_frontend::ArmorDetection> armors;
+  double total_ms = 0.0;
+};
+
+DetectedView from_dual(const diesel_vision_frontend::DualDetector::Frame &frame) {
+  DetectedView view;
+  view.mode_label = "dual model";
+  view.armors = frame.armors;
+  view.total_ms = frame.timing.total_ms;
+  view.panel_lines.push_back("Mode: dual (pose + pattern)");
+  view.panel_lines.push_back("Pose candidates: " +
+                             std::to_string(frame.pose_candidates) +
+                             "  Pattern candidates: " +
+                             std::to_string(frame.pattern_candidates));
+  view.panel_lines.push_back("Paired armors: " +
+                             std::to_string(frame.armors.size()));
+  return view;
+}
+
+DetectedView from_single(const diesel_vision_frontend::SingleDetector::Frame &frame) {
+  DetectedView view;
+  view.mode_label = "single model";
+  view.armors = frame.armors;
+  view.total_ms = frame.timing.total_ms;
+  std::ostringstream candidates;
+  candidates << "Mode: single (color + pattern + corners)";
+  view.panel_lines.push_back(candidates.str());
+  view.panel_lines.push_back(
+      "Candidates: " + std::to_string(frame.candidates) +
+      "  nms suppressed: " + std::to_string(frame.suppressed));
+  view.panel_lines.push_back(
+      "Low visibility: " + std::to_string(frame.low_visibility) +
+      "  invalid: " + std::to_string(frame.invalid) +
+      "  below conf: " + std::to_string(frame.below_threshold));
+  std::ostringstream stages;
+  stages << std::fixed << std::setprecision(2)
+         << "pre/inf/post: " << frame.timing.preprocess_ms << '/'
+         << frame.timing.inference_ms << '/' << frame.timing.postprocess_ms
+         << " ms";
+  view.panel_lines.push_back(stages.str());
+  return view;
+}
+
 void put_line(cv::Mat &image, const std::string &text, int line,
               cv::Scalar color) {
   cv::putText(image, text, cv::Point(8, 24 + line * 22),
@@ -227,8 +315,7 @@ std::string class_name(int id) {
   return "unknown";
 }
 
-void draw(cv::Mat &image,
-          const diesel_vision_frontend::DualDetector::Frame &detected,
+void draw(cv::Mat &image, const DetectedView &detected,
           const diesel_vision_frontend::VisionFrameResult *solved,
           unsigned int frame_number, const std::string &pnp_status) {
   const int panel_width = 360;
@@ -243,17 +330,21 @@ void draw(cv::Mat &image,
   };
   panel("VISION CAMERA TEST - NO CONTROL", 0, cv::Scalar(0, 200, 255));
   panel("Frame: " + std::to_string(frame_number), 2);
-  panel("Pose candidates: " + std::to_string(detected.pose_candidates), 3);
-  panel("Pattern candidates: " + std::to_string(detected.pattern_candidates),
-        4);
-  panel("Paired armors: " + std::to_string(detected.armors.size()), 5);
-  panel("Detect: " +
-            std::to_string(static_cast<int>(detected.timing.total_ms)) + " ms",
-        6);
-  panel(pnp_status, 8, cv::Scalar(0, 190, 255));
-  panel("Coordinates: CAMERA frame only", 9);
-  panel("Extrinsics unverified", 10, cv::Scalar(0, 190, 255));
-  panel("q/Esc: quit", 12);
+  int line = 3;
+  for (const auto &text : detected.panel_lines)
+    panel(text, line++);
+  panel("Armors: " + std::to_string(detected.armors.size()) +
+            "  detect: " + std::to_string(
+                static_cast<int>(detected.total_ms)) + " ms",
+        line++);
+  panel(detected.mode_label, line++, cv::Scalar(150, 200, 255));
+  line++;
+  panel(pnp_status, line++, cv::Scalar(0, 190, 255));
+  panel("Coordinates: CAMERA frame only", line++);
+  panel("Extrinsics unverified", line++, cv::Scalar(0, 190, 255));
+  line++;
+  panel("q/Esc: quit", line++);
+  const int armor_line = line + 2;
 
   for (std::size_t i = 0; i < detected.armors.size(); ++i) {
     const auto &armor = detected.armors[i];
@@ -269,14 +360,14 @@ void draw(cv::Mat &image,
     }
     std::ostringstream label;
     label << i << ' ' << class_name(armor.id) << ' '
-          << (armor.color == diesel_vision_frontend::ArmorColor::Red ? "red"
-                                                                     : "blue")
+          << (armor.color == diesel_vision_frontend::ArmorColor::Red ? "red" : "blue")
           << " conf=" << std::fixed << std::setprecision(2) << armor.confidence;
     const int y = std::max(16, static_cast<int>(armor.corners[0].y) - 8);
     cv::putText(canvas, label.str(),
                 cv::Point(std::max(0, static_cast<int>(armor.corners[0].x)), y),
                 cv::FONT_HERSHEY_SIMPLEX, 0.42, green, 1);
-    panel(label.str(), 14 + static_cast<int>(i) * 3);
+    const int row = armor_line + static_cast<int>(i) * 3;
+    panel(label.str(), row);
     if (solved && i < solved->pnp_by_detection.size()) {
       const auto &pose = solved->pnp_by_detection[i];
       if (pose.success) {
@@ -285,11 +376,9 @@ void draw(cv::Mat &image,
               << "cam xyz[m]=" << pose.tvec_in_camera[0] << ','
               << pose.tvec_in_camera[1] << ',' << pose.tvec_in_camera[2]
               << " err=" << pose.reprojection_error << "px";
-        panel(value.str(), 15 + static_cast<int>(i) * 3,
-              cv::Scalar(100, 230, 100));
+        panel(value.str(), row + 1, cv::Scalar(100, 230, 100));
       } else {
-        panel("PnP failed", 15 + static_cast<int>(i) * 3,
-              cv::Scalar(0, 0, 255));
+        panel("PnP failed", row + 1, cv::Scalar(0, 0, 255));
       }
     }
   }
@@ -301,6 +390,7 @@ void draw(cv::Mat &image,
 int main(int argc, char **argv) {
   try {
     const Options options = parse_args(argc, argv);
+    const bool single_mode = !options.single_model.empty();
     const bool use_pnp = !options.calibration.empty();
     Calibration calibration;
     std::unique_ptr<diesel_vision_frontend::Solver> solver;
@@ -311,12 +401,22 @@ int main(int argc, char **argv) {
       armor_size = {options.armor_width_mm / 1000.0F,
                     options.armor_height_mm / 1000.0F};
       const diesel_vision_frontend::Camera2gimbal identity{cv::Matx33d::eye(),
-                                                           cv::Vec3d(0, 0, 0)};
+                                                 cv::Vec3d(0, 0, 0)};
       solver = std::make_unique<diesel_vision_frontend::Solver>(
           calibration.camera_matrix, calibration.distortion, identity);
     }
-    diesel_vision_frontend::DualDetector detector(
-        options.pose_model, options.pattern_model, options.threads);
+    std::unique_ptr<diesel_vision_frontend::DualDetector> dual_detector;
+    std::unique_ptr<diesel_vision_frontend::SingleDetector> single_detector;
+    if (single_mode) {
+      std::cout << "Single-model mode: one YOLO-pose session -> color+pattern+"
+                   "corners; PnP unchanged\n";
+      single_detector = std::make_unique<diesel_vision_frontend::SingleDetector>(
+          options.single_model, options.threads, options.input_width,
+          options.input_height);
+    } else {
+      dual_detector = std::make_unique<diesel_vision_frontend::DualDetector>(
+          options.pose_model, options.pattern_model, options.threads);
+    }
     Camera camera(options.camera_index);
     cv::namedWindow("Foray Vision - camera only / NO CONTROL",
                     cv::WINDOW_NORMAL);
@@ -333,7 +433,11 @@ int main(int argc, char **argv) {
         continue;
       }
       failures = 0;
-      const auto detected = detector.detect(image);
+      DetectedView detected;
+      if (single_detector)
+        detected = from_single(single_detector->detect(image));
+      else
+        detected = from_dual(dual_detector->detect(image));
       diesel_vision_frontend::VisionFrameResult solved;
       const diesel_vision_frontend::VisionFrameResult *solved_ptr = nullptr;
       std::string status = "PnP OFF (no calibration + size)";
@@ -342,8 +446,9 @@ int main(int argc, char **argv) {
             image.rows != calibration.height) {
           status = "PnP OFF: image/calibration SIZE MISMATCH";
         } else {
-          solved = diesel_vision_frontend::process_armor_solver(
-              detected.armors, *solver, armor_size);
+          // 两条前端共用同一个 PnP 段，A/B 对照只差检测来源。
+          solved = diesel_vision_frontend::process_armor_solver(detected.armors, *solver,
+                                                      armor_size);
           solved_ptr = &solved;
           status = "PnP ON: outer W/H from CLI";
         }
