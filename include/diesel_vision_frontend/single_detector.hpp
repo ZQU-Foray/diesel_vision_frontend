@@ -73,17 +73,19 @@ struct ArmorDecodeResult {
 /// 解码 [rows, count] 行主序输出（rows 必须为 20），坐标 /scale 回原图像素。
 /// data 为空、rows 非 20、count 非正、scale 非正时抛 std::invalid_argument。
 ArmorDecodeResult decode_armor_pose_output(const float *data, std::int64_t rows,
-                                           std::int64_t count, float scale);
+                                           std::int64_t count, float scale,
+                                           double color_margin = 0.2);
 
 /// 单 ORT Session 的单模型装甲板检测器。
 class SingleDetector {
 public:
   /// intra_op_threads=0 沿用 ONNX Runtime 默认值；side 为正方形输入边长（默认 640）。
   explicit SingleDetector(const std::string &model_path,
-                          int intra_op_threads = 0, int side = 640);
+                          int intra_op_threads = 0, int side = 640,
+                          double color_margin = 0.2);
   /// 矩形输入（H×W），用于 576×768 这类与相机画面同比的模型。
   SingleDetector(const std::string &model_path, int intra_op_threads,
-                 int width, int height);
+                 int width, int height, double color_margin = 0.2);
   ~SingleDetector();
   SingleDetector(const SingleDetector &) = delete;
   SingleDetector &operator=(const SingleDetector &) = delete;
@@ -119,6 +121,7 @@ private:
   std::unique_ptr<Model> model_;
   int width_ = 640;
   int height_ = 640;
+  double color_margin_ = 0.2;
 };
 
 } // namespace diesel_vision_frontend

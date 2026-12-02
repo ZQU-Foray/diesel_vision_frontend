@@ -20,6 +20,10 @@ struct ArmorDetection {
   ArmorType type = ArmorType::Small;
   double confidence = 0.0;
   ArmorColor color = ArmorColor::Blue;
+  /// 颜色判定的置信度（颜色两个通道里赢家的概率）。
+  double color_confidence = 0.0;
+  /// 颜色不确定：红蓝概率差小于门限。下游可据此保持上一帧颜色或不开火。
+  bool color_uncertain = false;
 };
 
 } // namespace diesel_vision_frontend

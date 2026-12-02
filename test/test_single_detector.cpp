@@ -220,6 +220,31 @@ TEST(SingleDetectorTest, DecodeReadsColorAndKindFromSeparateChannels) {
   EXPECT_EQ(weak_decoded.below_threshold, 1U);
 }
 
+TEST(SingleDetectorTest, DecodeFlagsCloseColorProbabilitiesAsUncertain) {
+  Synthetic output(2);
+  // 红 0.60 / 蓝 0.55：差距 0.05 < 0.2 -> 颜色不确定，但仍然给出当前赢家（红）。
+  output.box(0, 320.0F, 320.0F, 100.0F, 80.0F);
+  output.factors(0, 0.60F, 0.55F, 0.90F, 0.10F);
+  output.visible_quad(0, 270.0F, 280.0F, 370.0F, 360.0F);
+  // 红 0.80 / 蓝 0.20：差距 0.6 -> 确定。
+  output.box(1, 100.0F, 100.0F, 40.0F, 40.0F);
+  output.factors(1, 0.80F, 0.20F, 0.30F, 0.70F);
+  output.visible_quad(1, 80.0F, 80.0F, 120.0F, 120.0F);
+
+  const ArmorDecodeResult decoded =
+      decode_armor_pose_output(output.data.data(), kRows, output.count, 1.0F);
+  ASSERT_EQ(decoded.armors.size(), 2U);
+  // NMS 按 score 降序：0.60 vs 0.70 -> 第二个先。
+  const ArmorDetection &uncertain = decoded.armors[1];
+  EXPECT_EQ(uncertain.color, ArmorColor::Red);
+  EXPECT_TRUE(uncertain.color_uncertain);
+  EXPECT_NEAR(uncertain.color_confidence, 0.60, 1e-6);
+  const ArmorDetection &certain = decoded.armors[0];
+  EXPECT_EQ(certain.color, ArmorColor::Red);
+  EXPECT_FALSE(certain.color_uncertain);
+  EXPECT_NEAR(certain.color_confidence, 0.80, 1e-6);
+}
+
 TEST(SingleDetectorTest, DecodeSuppressesDuplicatesAcrossClasses) {
   Synthetic output(3);
   // 两个不同类的同框候选：跨类 NMS 必须只留高分那个（0.9 的类 2）。

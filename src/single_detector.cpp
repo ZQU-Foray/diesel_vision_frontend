@@ -61,7 +61,8 @@ std::vector<float> letterbox_to_tensor(const cv::Mat &bgr, Letterbox &letterbox,
 }
 
 ArmorDecodeResult decode_armor_pose_output(const float *data, std::int64_t rows,
-                                           std::int64_t count, float scale) {
+                                           std::int64_t count, float scale,
+                                           double color_margin) {
   if (data == nullptr)
     throw std::invalid_argument(
         "decode_armor_pose_output requires non-null tensor data");
@@ -114,6 +115,8 @@ ArmorDecodeResult decode_armor_pose_output(const float *data, std::int64_t rows,
                      h / scale};
     candidate.score = score;
     candidate.cls = cls;
+    candidate.color_score = color_score;
+    candidate.color_margin = std::abs(red - blue);
     bool valid_points = true;
     for (int k = 0; k < 4; ++k) {
       const float x = at(4 + kSinglePoseClasses + 3 * k, i);
@@ -149,6 +152,8 @@ ArmorDecodeResult decode_armor_pose_output(const float *data, std::int64_t rows,
     armor.corners.assign(candidate.points.begin(), candidate.points.end());
     armor.color = armor_class.color;
     armor.id = armor_class.id;
+    armor.color_confidence = candidate.color_score;
+    armor.color_uncertain = candidate.color_margin < color_margin;
     armor.type = ArmorType::Small;
     armor.confidence = candidate.score;
     result.armors.push_back(std::move(armor));
@@ -164,10 +169,11 @@ public:
     double postprocess_ms = 0.0;
   };
 
-  Model(const std::string &path, int intra_op_threads, int width, int height)
+  Model(const std::string &path, int intra_op_threads, int width, int height,
+        double color_margin)
       : env_(ORT_LOGGING_LEVEL_WARNING, "foray_single_detector"),
         session_(env_, path.c_str(), detail::session_options(intra_op_threads)),
-        width_(width), height_(height) {
+        width_(width), height_(height), color_margin_(color_margin) {
     if (session_.GetInputCount() != 1 || session_.GetOutputCount() != 1)
       throw std::runtime_error("SingleDetector expects one input and one output");
     Ort::AllocatorWithDefaultOptions allocator;
@@ -225,8 +231,8 @@ public:
             static_cast<std::size_t>(kSinglePoseRows * shape[2]))
       throw std::runtime_error("SingleDetector runtime output shape mismatch");
     const float *data = outputs[0].GetTensorData<float>();
-    ArmorDecodeResult decode =
-        decode_armor_pose_output(data, shape[1], shape[2], scale);
+    ArmorDecodeResult decode = decode_armor_pose_output(
+        data, shape[1], shape[2], scale, color_margin_);
     return {std::move(decode), inference_ms,
             detail::elapsed_ms(postprocess_started)};
   }
@@ -236,21 +242,27 @@ private:
   Ort::Session session_;
   int width_;
   int height_;
+  double color_margin_ = 0.2;
   std::string input_name_, output_name_;
 };
 
 SingleDetector::SingleDetector(const std::string &model_path,
-                               int intra_op_threads, int side)
-    : SingleDetector(model_path, intra_op_threads, side, side) {}
+                               int intra_op_threads, int side,
+                               double color_margin)
+    : SingleDetector(model_path, intra_op_threads, side, side, color_margin) {}
 
 SingleDetector::SingleDetector(const std::string &model_path,
-                               int intra_op_threads, int width, int height)
-    : width_(width), height_(height) {
+                               int intra_op_threads, int width, int height,
+                               double color_margin)
+    : width_(width), height_(height), color_margin_(color_margin) {
   if (width <= 0 || height <= 0)
     throw std::invalid_argument(
         "SingleDetector input width/height must be positive");
-  model_ =
-      std::make_unique<Model>(model_path, intra_op_threads, width, height);
+  if (!std::isfinite(color_margin) || color_margin < 0.0)
+    throw std::invalid_argument(
+        "SingleDetector color_margin must be finite and nonnegative");
+  model_ = std::make_unique<Model>(model_path, intra_op_threads, width, height,
+                                   color_margin);
 }
 
 SingleDetector::~SingleDetector() = default;

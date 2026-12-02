@@ -30,6 +30,8 @@ struct Options {
   int threads = 0;
   int input_width = 640;
   int input_height = 640;
+  double color_margin = 0.2;
+  bool keep_auto_white_balance = false;
 };
 
 void check_mvs(int status, const char *action) {
@@ -57,6 +59,8 @@ void print_usage() {
          "  [--camera-index N] [--threads N]\n"
          "  [--input-width W --input-height H]  单模型输入尺寸，默认 640x640；\n"
          "                                       4:3 相机可用 768x576（无 padding）\n"
+         "  [--color-margin M]  颜色不确定门限，默认 0.2（|p红-p蓝| 小于它判为不确定）\n"
+         "  [--keep-auto-white-balance]  不强制关闭自动白平衡（默认会关闭）\n"
          "  [--help]\n"
          "\n"
          "No serial port, gimbal command, tracking or firing is used. "
@@ -95,6 +99,10 @@ Options parse_args(int argc, char **argv) {
       options.input_width = std::stoi(value);
     else if (arg == "--input-height")
       options.input_height = std::stoi(value);
+    else if (arg == "--color-margin")
+      options.color_margin = std::stod(value);
+    else if (arg == "--keep-auto-white-balance")
+      options.keep_auto_white_balance = true;
     else
       throw std::runtime_error("unknown option: " + arg +
                                " (see --help for the two supported modes)");
@@ -133,7 +141,7 @@ Options parse_args(int argc, char **argv) {
 
 class Camera {
 public:
-  explicit Camera(int index) {
+  Camera(int index, bool keep_auto_white_balance) {
     try {
       check_mvs(MV_CC_Initialize(), "SDK initialize");
       initialized_ = true;
@@ -156,7 +164,17 @@ public:
         std::cerr
             << "Latest-frame strategy unsupported; using camera SDK default\n";
       }
-      // 不改曝光、增益、分辨率或触发模式；沿用当前相机配置。
+      // 颜色判定是硬要求：默认关闭自动白平衡，避免画面色温漂移导致红蓝翻转。
+      // 其余曝光/增益/分辨率保持相机当前配置。
+      if (!keep_auto_white_balance) {
+        const int wb_status = MV_CC_SetEnumValueByString(
+            handle_, "BalanceWhiteAuto", "Off");
+        if (wb_status == MV_OK)
+          std::cout << "auto white balance: off\n";
+        else
+          std::cerr << "warning: cannot disable auto white balance; "
+                       "check camera model/support\n";
+      }
       check_mvs(MV_CC_StartGrabbing(handle_),
                 "start grabbing (check trigger mode)");
       grabbing_ = true;
@@ -413,12 +431,12 @@ int main(int argc, char **argv) {
                    "corners; PnP unchanged\n";
       single_detector = std::make_unique<diesel_vision_frontend::SingleDetector>(
           options.single_model, options.threads, options.input_width,
-          options.input_height);
+          options.input_height, options.color_margin);
     } else {
       dual_detector = std::make_unique<diesel_vision_frontend::DualDetector>(
           options.pose_model, options.pattern_model, options.threads);
     }
-    Camera camera(options.camera_index);
+    Camera camera(options.camera_index, options.keep_auto_white_balance);
     cv::namedWindow("Foray Vision - camera only / NO CONTROL",
                     cv::WINDOW_NORMAL);
     unsigned int failures = 0;
