@@ -46,9 +46,11 @@ void check_mvs(int status, const char *action) {
 void print_usage() {
   std::cout
       << "Usage:\n"
-         "  dual mode   : diesel_vision_frontend_camera_debug --pose-model FILE "
+         "  dual mode   : diesel_vision_frontend_camera_debug --pose-model "
+         "FILE "
          "--pattern-model FILE [options]\n"
-         "  single mode : diesel_vision_frontend_camera_debug --single-model FILE "
+         "  single mode : diesel_vision_frontend_camera_debug --single-model "
+         "FILE "
          "[options]\n"
          "\n"
          "--single-model is mutually exclusive with --pose-model/"
@@ -57,9 +59,12 @@ void print_usage() {
          "Options:\n"
          "  [--calibration FILE --armor-width-mm MM --armor-height-mm MM]\n"
          "  [--camera-index N] [--threads N]\n"
-         "  [--input-width W --input-height H]  单模型输入尺寸，默认 640x640；\n"
-         "                                       4:3 相机可用 768x576（无 padding）\n"
-         "  [--color-margin M]  颜色不确定门限，默认 0.2（|p红-p蓝| 小于它判为不确定）\n"
+         "  [--input-width W --input-height H]  单模型输入尺寸，默认 "
+         "640x640；\n"
+         "                                       4:3 相机可用 768x576（无 "
+         "padding）\n"
+         "  [--color-margin M]  颜色不确定门限，默认 0.2（|p红-p蓝| "
+         "小于它判为不确定）\n"
          "  [--keep-auto-white-balance]  不强制关闭自动白平衡（默认会关闭）\n"
          "  [--help]\n"
          "\n"
@@ -115,16 +120,16 @@ Options parse_args(int argc, char **argv) {
         "--single-model is mutually exclusive with --pose-model/"
         "--pattern-model: choose single-model or the two-model pair");
   }
-  if (!single_mode && (options.pose_model.empty() ||
-                       options.pattern_model.empty())) {
+  if (!single_mode &&
+      (options.pose_model.empty() || options.pattern_model.empty())) {
     throw std::runtime_error(
         "either --single-model FILE, or both --pose-model and "
         "--pattern-model are required");
   }
   if (options.camera_index < 0 || options.threads < 0 ||
       options.input_width <= 0 || options.input_height <= 0) {
-    throw std::runtime_error(
-        "camera index/threads must be non-negative; input size must be positive");
+    throw std::runtime_error("camera index/threads must be non-negative; input "
+                             "size must be positive");
   }
   const bool has_size = std::isfinite(options.armor_width_mm) &&
                         std::isfinite(options.armor_height_mm) &&
@@ -167,8 +172,8 @@ public:
       // 颜色判定是硬要求：默认关闭自动白平衡，避免画面色温漂移导致红蓝翻转。
       // 其余曝光/增益/分辨率保持相机当前配置。
       if (!keep_auto_white_balance) {
-        const int wb_status = MV_CC_SetEnumValueByString(
-            handle_, "BalanceWhiteAuto", "Off");
+        const int wb_status =
+            MV_CC_SetEnumValueByString(handle_, "BalanceWhiteAuto", "Off");
         if (wb_status == MV_OK)
           std::cout << "auto white balance: off\n";
         else
@@ -279,22 +284,23 @@ struct DetectedView {
   double total_ms = 0.0;
 };
 
-DetectedView from_dual(const diesel_vision_frontend::DualDetector::Frame &frame) {
+DetectedView
+from_dual(const diesel_vision_frontend::DualDetector::Frame &frame) {
   DetectedView view;
   view.mode_label = "dual model";
   view.armors = frame.armors;
   view.total_ms = frame.timing.total_ms;
   view.panel_lines.push_back("Mode: dual (pose + pattern)");
-  view.panel_lines.push_back("Pose candidates: " +
-                             std::to_string(frame.pose_candidates) +
-                             "  Pattern candidates: " +
-                             std::to_string(frame.pattern_candidates));
+  view.panel_lines.push_back(
+      "Pose candidates: " + std::to_string(frame.pose_candidates) +
+      "  Pattern candidates: " + std::to_string(frame.pattern_candidates));
   view.panel_lines.push_back("Paired armors: " +
                              std::to_string(frame.armors.size()));
   return view;
 }
 
-DetectedView from_single(const diesel_vision_frontend::SingleDetector::Frame &frame) {
+DetectedView
+from_single(const diesel_vision_frontend::SingleDetector::Frame &frame) {
   DetectedView view;
   view.mode_label = "single model";
   view.armors = frame.armors;
@@ -352,9 +358,8 @@ void draw(cv::Mat &image, const DetectedView &detected,
   int line = 3;
   for (const auto &text : detected.panel_lines)
     panel(text, line++);
-  panel("Armors: " + std::to_string(detected.armors.size()) +
-            "  detect: " + std::to_string(
-                static_cast<int>(detected.total_ms)) + " ms",
+  panel("Armors: " + std::to_string(detected.armors.size()) + "  detect: " +
+            std::to_string(static_cast<int>(detected.total_ms)) + " ms",
         line++);
   panel(detected.mode_label, line++, cv::Scalar(150, 200, 255));
   line++;
@@ -379,7 +384,8 @@ void draw(cv::Mat &image, const DetectedView &detected,
     }
     std::ostringstream label;
     label << i << ' ' << class_name(armor.id) << ' '
-          << (armor.color == diesel_vision_frontend::ArmorColor::Red ? "red" : "blue")
+          << (armor.color == diesel_vision_frontend::ArmorColor::Red ? "red"
+                                                                     : "blue")
           << " conf=" << std::fixed << std::setprecision(2) << armor.confidence;
     const int y = std::max(16, static_cast<int>(armor.corners[0].y) - 8);
     cv::putText(canvas, label.str(),
@@ -420,7 +426,7 @@ int main(int argc, char **argv) {
       armor_size = {options.armor_width_mm / 1000.0F,
                     options.armor_height_mm / 1000.0F};
       const diesel_vision_frontend::Camera2gimbal identity{cv::Matx33d::eye(),
-                                                 cv::Vec3d(0, 0, 0)};
+                                                           cv::Vec3d(0, 0, 0)};
       solver = std::make_unique<diesel_vision_frontend::Solver>(
           calibration.camera_matrix, calibration.distortion, identity);
     }
@@ -429,9 +435,10 @@ int main(int argc, char **argv) {
     if (single_mode) {
       std::cout << "Single-model mode: one YOLO-pose session -> color+pattern+"
                    "corners; PnP unchanged\n";
-      single_detector = std::make_unique<diesel_vision_frontend::SingleDetector>(
-          options.single_model, options.threads, options.input_width,
-          options.input_height, options.color_margin);
+      single_detector =
+          std::make_unique<diesel_vision_frontend::SingleDetector>(
+              options.single_model, options.threads, options.input_width,
+              options.input_height, options.color_margin);
     } else {
       dual_detector = std::make_unique<diesel_vision_frontend::DualDetector>(
           options.pose_model, options.pattern_model, options.threads);
@@ -466,8 +473,8 @@ int main(int argc, char **argv) {
           status = "PnP OFF: image/calibration SIZE MISMATCH";
         } else {
           // 两条前端共用同一个 PnP 段，A/B 对照只差检测来源。
-          solved = diesel_vision_frontend::process_armor_solver(detected.armors, *solver,
-                                                      armor_size);
+          solved = diesel_vision_frontend::process_armor_solver(
+              detected.armors, *solver, armor_size);
           solved_ptr = &solved;
           status = "PnP ON: outer W/H from CLI";
         }

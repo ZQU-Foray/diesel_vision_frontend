@@ -34,7 +34,7 @@ struct Candidate {
   int cls = -1;
   std::array<cv::Point2f, 4> points{};
   std::array<float, 4> visibility{};
-  float color_score = 0.0F; ///< 颜色赢家概率（单模型解耦通道）
+  float color_score = 0.0F;  ///< 颜色赢家概率（单模型解耦通道）
   float color_margin = 0.0F; ///< |p红 - p蓝|，用于不确定判定
 };
 

@@ -46,7 +46,8 @@ std::vector<float> letterbox_to_tensor(const cv::Mat &bgr, Letterbox &letterbox,
   if (bgr.empty() || bgr.type() != CV_8UC3)
     throw std::invalid_argument(
         "letterbox_to_tensor requires a nonempty CV_8UC3 BGR image");
-  letterbox = letterbox_geometry(bgr.cols, bgr.rows, target_width, target_height);
+  letterbox =
+      letterbox_geometry(bgr.cols, bgr.rows, target_width, target_height);
   // prepare 是双模型共用的实现，scale 以它为准，避免两处几何算法漂移。
   float scale = 0.0F;
   std::vector<float> tensor =
@@ -89,8 +90,8 @@ ArmorDecodeResult decode_armor_pose_output(const float *data, std::int64_t rows,
     const float blue = at(5, i);
     const float sentry = at(6, i);
     const float infantry = at(7, i);
-    if (!std::isfinite(red) || !std::isfinite(blue) ||
-        !std::isfinite(sentry) || !std::isfinite(infantry)) {
+    if (!std::isfinite(red) || !std::isfinite(blue) || !std::isfinite(sentry) ||
+        !std::isfinite(infantry)) {
       ++result.invalid; // 非有限类别分数：显式丢弃并计数
       continue;
     }
@@ -122,8 +123,7 @@ ArmorDecodeResult decode_armor_pose_output(const float *data, std::int64_t rows,
       const float x = at(4 + kSinglePoseClasses + 3 * k, i);
       const float y = at(5 + kSinglePoseClasses + 3 * k, i);
       const float visibility = at(6 + kSinglePoseClasses + 3 * k, i);
-      if (!std::isfinite(x) || !std::isfinite(y) ||
-          !std::isfinite(visibility))
+      if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(visibility))
         valid_points = false;
       candidate.points[k] = {x / scale, y / scale};
       candidate.visibility[k] = visibility;
@@ -141,8 +141,9 @@ ArmorDecodeResult decode_armor_pose_output(const float *data, std::int64_t rows,
   result.suppressed = before_nms - kept.size();
   for (const auto &candidate : kept) {
     // 与双模型一致：可见性不足的目标不进入 armors，只留在 candidates 计数里。
-    if (std::any_of(candidate.visibility.begin(), candidate.visibility.end(),
-                    [](float value) { return value < kArmorVisibilityThreshold; })) {
+    if (std::any_of(
+            candidate.visibility.begin(), candidate.visibility.end(),
+            [](float value) { return value < kArmorVisibilityThreshold; })) {
       ++result.low_visibility;
       continue;
     }
@@ -175,7 +176,8 @@ public:
         session_(env_, path.c_str(), detail::session_options(intra_op_threads)),
         width_(width), height_(height), color_margin_(color_margin) {
     if (session_.GetInputCount() != 1 || session_.GetOutputCount() != 1)
-      throw std::runtime_error("SingleDetector expects one input and one output");
+      throw std::runtime_error(
+          "SingleDetector expects one input and one output");
     Ort::AllocatorWithDefaultOptions allocator;
     input_name_ = session_.GetInputNameAllocated(0, allocator).get();
     output_name_ = session_.GetOutputNameAllocated(0, allocator).get();
@@ -194,19 +196,18 @@ public:
         output_shape.size() == 3 && output_shape[0] == 1 &&
         output_shape[1] == kSinglePoseRows && output_shape[2] > 0;
     if (!input_ok || !output_ok) {
-      std::string reason = "SingleDetector model tensor contract mismatch: need "
-                           "input [1,3," +
-                           std::to_string(height_) + "," +
-                           std::to_string(width_) +
-                           "] float32 and output [1,20,N] float32";
+      std::string reason =
+          "SingleDetector model tensor contract mismatch: need "
+          "input [1,3," +
+          std::to_string(height_) + "," + std::to_string(width_) +
+          "] float32 and output [1,20,N] float32";
       throw std::runtime_error(reason);
     }
   }
 
   Output run(std::vector<float> &input, float scale) {
     const std::array<int64_t, 4> input_shape{1, 3, height_, width_};
-    if (input.size() !=
-        static_cast<std::size_t>(3) * width_ * height_)
+    if (input.size() != static_cast<std::size_t>(3) * width_ * height_)
       throw std::runtime_error("SingleDetector input tensor size mismatch");
     auto memory =
         Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
@@ -225,8 +226,8 @@ public:
     const auto info = outputs[0].GetTensorTypeAndShapeInfo();
     const auto shape = info.GetShape();
     if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
-        shape.size() != 3 || shape[0] != 1 ||
-        shape[1] != kSinglePoseRows || shape[2] <= 0 ||
+        shape.size() != 3 || shape[0] != 1 || shape[1] != kSinglePoseRows ||
+        shape[2] <= 0 ||
         info.GetElementCount() !=
             static_cast<std::size_t>(kSinglePoseRows * shape[2]))
       throw std::runtime_error("SingleDetector runtime output shape mismatch");
@@ -273,8 +274,7 @@ SingleDetector::Frame SingleDetector::detect(const cv::Mat &bgr_image) {
     throw std::invalid_argument(
         "SingleDetector requires a nonempty CV_8UC3 BGR image");
   float scale = 0.0F;
-  std::vector<float> input =
-      detail::prepare(bgr_image, scale, width_, height_);
+  std::vector<float> input = detail::prepare(bgr_image, scale, width_, height_);
   Frame frame;
   frame.timing.preprocess_ms = detail::elapsed_ms(started);
   Model::Output output = model_->run(input, scale);

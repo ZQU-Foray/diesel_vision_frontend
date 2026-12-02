@@ -61,8 +61,8 @@ struct Synthetic {
     at(kKeypointRow + 3 * index + 2, anchor) = visibility;
   }
 
-  void visible_quad(std::int64_t anchor, float left, float top,
-                    float right, float bottom, float visibility = 0.9F) {
+  void visible_quad(std::int64_t anchor, float left, float top, float right,
+                    float bottom, float visibility = 0.9F) {
     keypoint(anchor, 0, left, top, visibility);     // 左上
     keypoint(anchor, 1, right, top, visibility);    // 右上
     keypoint(anchor, 2, right, bottom, visibility); // 右下
@@ -73,7 +73,8 @@ struct Synthetic {
 } // namespace
 
 TEST(SingleDetectorTest, ArmorClassMappingCoversAllFourClasses) {
-  // 契约：class_id = 2 * color + pattern，color 0 红 1 蓝，pattern 0 哨兵 1 步兵。
+  // 契约：class_id = 2 * color + pattern，color 0 红 1 蓝，pattern 0 哨兵 1
+  // 步兵。
   const ArmorClass red_sentry = decode_armor_class(0);
   EXPECT_EQ(red_sentry.color, ArmorColor::Red);
   EXPECT_EQ(red_sentry.id, 0);
@@ -136,7 +137,8 @@ TEST(SingleDetectorTest, LetterboxSupportsRectangularTargetWithoutPadding) {
 }
 
 TEST(SingleDetectorTest, LetterboxTensorIsRgbChwWith114PadOnBottomRight) {
-  // 16x8 纯色 BGR (10,20,30) 缩到 side=8：scale=0.5 -> 8x4 有效区，其余为 114 pad。
+  // 16x8 纯色 BGR (10,20,30) 缩到 side=8：scale=0.5 -> 8x4 有效区，其余为 114
+  // pad。
   const cv::Mat bgr(8, 16, CV_8UC3, cv::Scalar(10, 20, 30));
   Letterbox letterbox;
   const std::vector<float> tensor = letterbox_to_tensor(bgr, letterbox, 8);
@@ -222,7 +224,8 @@ TEST(SingleDetectorTest, DecodeReadsColorAndKindFromSeparateChannels) {
 
 TEST(SingleDetectorTest, DecodeFlagsCloseColorProbabilitiesAsUncertain) {
   Synthetic output(2);
-  // 红 0.60 / 蓝 0.55：差距 0.05 < 0.2 -> 颜色不确定，但仍然给出当前赢家（红）。
+  // 红 0.60 / 蓝 0.55：差距 0.05 < 0.2 ->
+  // 颜色不确定，但仍然给出当前赢家（红）。
   output.box(0, 320.0F, 320.0F, 100.0F, 80.0F);
   output.factors(0, 0.60F, 0.55F, 0.90F, 0.10F);
   output.visible_quad(0, 270.0F, 280.0F, 370.0F, 360.0F);
@@ -271,7 +274,8 @@ TEST(SingleDetectorTest, DecodeSuppressesDuplicatesAcrossClasses) {
   EXPECT_EQ(decoded.armors[1].id, 1);
 }
 
-TEST(SingleDetectorTest, DecodeKeepsLowVisibilityOutOfArmorsButCountsCandidates) {
+TEST(SingleDetectorTest,
+     DecodeKeepsLowVisibilityOutOfArmorsButCountsCandidates) {
   Synthetic output(2);
   // 可见性 0.4 的候选：进 candidates 计数，但不进 armors（与双模型一致）。
   output.box(0, 320.0F, 320.0F, 100.0F, 80.0F);
@@ -328,17 +332,17 @@ TEST(SingleDetectorTest, DecodeRejectsContractViolations) {
   output.class_score(0, 0, 0.9F);
   output.visible_quad(0, 270.0F, 280.0F, 370.0F, 360.0F);
   // 18 行（双模型 pose 输出）与 21 行都必须被拒绝，不静默按前缀解码。
-  EXPECT_THROW(decode_armor_pose_output(output.data.data(), 18, output.count,
-                                        1.0F),
-               std::invalid_argument);
-  EXPECT_THROW(decode_armor_pose_output(output.data.data(), 21, output.count,
-                                        1.0F),
-               std::invalid_argument);
+  EXPECT_THROW(
+      decode_armor_pose_output(output.data.data(), 18, output.count, 1.0F),
+      std::invalid_argument);
+  EXPECT_THROW(
+      decode_armor_pose_output(output.data.data(), 21, output.count, 1.0F),
+      std::invalid_argument);
   EXPECT_THROW(decode_armor_pose_output(output.data.data(), kRows, 0, 1.0F),
                std::invalid_argument);
-  EXPECT_THROW(decode_armor_pose_output(output.data.data(), kRows, output.count,
-                                        0.0F),
-               std::invalid_argument);
+  EXPECT_THROW(
+      decode_armor_pose_output(output.data.data(), kRows, output.count, 0.0F),
+      std::invalid_argument);
   EXPECT_THROW(decode_armor_pose_output(nullptr, kRows, output.count, 1.0F),
                std::invalid_argument);
 }
@@ -400,7 +404,8 @@ TEST(SingleDetectorTest, RealOnnxShapeAndInference) {
   EXPECT_EQ(detector.width(), width);
   EXPECT_EQ(detector.height(), height);
   // 输入尺寸与权重不符必须拒绝，而不是跑到第一帧才炸。
-  EXPECT_THROW(SingleDetector(model, 0, width == 320 ? 640 : 320), std::runtime_error);
+  EXPECT_THROW(SingleDetector(model, 0, width == 320 ? 640 : 320),
+               std::runtime_error);
 
   cv::Mat image;
   if (const char *image_path = std::getenv("FORAY_TEST_IMAGE"))
@@ -413,8 +418,7 @@ TEST(SingleDetectorTest, RealOnnxShapeAndInference) {
 
   const auto frame = detector.detect(image);
   EXPECT_EQ(frame.timing.total_ms >= frame.timing.inference_ms, true);
-  EXPECT_EQ(frame.candidates,
-            frame.armors.size() + frame.low_visibility);
+  EXPECT_EQ(frame.candidates, frame.armors.size() + frame.low_visibility);
   for (const auto &armor : frame.armors) {
     EXPECT_EQ(armor.corners.size(), 4U);
     EXPECT_GE(armor.id, 0);
@@ -433,7 +437,8 @@ TEST(SingleDetectorTest, RealOnnxShapeAndInference) {
   for (std::size_t i = 0; i < frame.armors.size(); ++i) {
     EXPECT_EQ(repeated.armors[i].id, frame.armors[i].id);
     EXPECT_EQ(repeated.armors[i].color, frame.armors[i].color);
-    EXPECT_NEAR(repeated.armors[i].confidence, frame.armors[i].confidence, 1e-5);
+    EXPECT_NEAR(repeated.armors[i].confidence, frame.armors[i].confidence,
+                1e-5);
   }
 
   // 双模型的 18 行 pose 权重必须被单模型前端拒绝。
