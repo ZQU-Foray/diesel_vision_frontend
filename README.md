@@ -1,10 +1,40 @@
 # diesel_vision_frontend
 
+## 2026-12-01 四板叠加（相机调试台）
+
+`armor/vehicle_plate_model`：四板整车的纯几何，与后端 `TargetState` 的 r / l / h 同口径；
+可由一块已 PnP 的板反推车心，再正推四块板。
+`tools/camera_debug` 用 `--vehicle-radius-mm` 打开叠加：绿框=识别到的板、灰白框=由车心推出来的四块板、紫十字=车心。不画板号、朝向箭头或坐标。
+竖直向上按"相机 -Y"假设，尚未接云台外参，不代表实测标定；半径不给就不画。
+
+## 2026-11-21 模拟相机标记板识别
+
+arm/color_marker：识别BGR图像上红/绿/蓝/黄色圆标中心，已知中心间距，PnP输出ArmObservation。
+只用于专用彩色标记板仿真验证，不替代真实物体YOLO识别；需四标完整、各颜色唯一、正深度、内参和重投影检查。
+src/arm/marker_sim_bridge.cpp提供图像文件与内参输入，输出相机系位姿与标注图；不读取仿真物体坐标，不做基座变换。
+
+## src按业务分区（2026-11-14）
+
+```text
+src/
+├── armor/   双模型装甲板检测、图案匹配、装甲板PnP与流水线
+├── arm/     机械臂目标观测校验（尚无真实识别器）
+└── common/  多业务检测器注册与配置装配
+```
+
+公共include已按arm/armor/common分区，仓内调用方已同步更新；历史灯条几何仍仅为仿真辅助，未加入真实检测链。
+
+## 机械臂观测预研（2026-11-14）
+
+新增机械臂观测契约 `arm/observation.hpp`：相机系目标完整旋转/平移、采样纳秒戳、有效位、重投影误差与置信度。纯校验函数拒绝非有限、反射/非正交旋转、无效深度和未打戳观测；不实现尚无数据/相机支持的识别器，不注册假检测器。PnP仍归前端，坐标转换与运动学归后端。此接口为待评审C++草案，尚非interfaces冻结消息。
+
 > **L3** · owner 角色：视觉
 
-视觉前端：装甲板检测 + PnP 几何
+视觉前端：装甲板、机械臂目标等业务的识别与 PnP 几何。装甲板检测已实现，机械臂当前仅建立观测接口。
 
 对外输出逐帧 `Observation`（相机系位置、板法向、板号、置信度）；多源融合、跟踪与 `WorldSnapshot` 生成归 `diesel_vision_backend`。
+装甲板观测同时保留检测得到的颜色、大小板类型和原图四角，供下游目标语义映射；`armor_id` 是前端类别，不是跟踪器内部的局部板号。没有有效 PnP 时，像素与外观字段仍可用于后续几何求解。
+位置与法向均在相机坐标系输出；PnP 的相机系旋转先求法向，云台外参只用于独立的云台系结果，不能混用。
 
 ---
 
@@ -119,14 +149,14 @@ D `game` · E `context` · F `temporal`。
 
 - 本仓是态势的**唯一权威来源**；其他仓不得自行拼凑世界状态
 
-- 自瞄的目标感知细节在 `diesel_auto_aim`，本仓只提供**装甲板级**的原始感知
+- 自瞄的目标感知细节在 `diesel_vision_backend`，本仓只提供**装甲板级**的原始感知
 
 ## 上下游
 
 | 方向 | 对象 |
 |---|---|
 | **上游**（本仓依赖谁） | `diesel_interfaces` · `diesel_platform` · `diesel_localization` |
-| **下游**（谁依赖本仓） | `diesel_auto_aim` · `diesel_decision` · `diesel_robots` · `diesel_ws` |
+| **下游**（谁依赖本仓） | `diesel_vision_backend` · `diesel_decision` · `diesel_robots` · `diesel_ws` |
 
 ## 参考
 

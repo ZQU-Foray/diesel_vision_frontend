@@ -25,13 +25,27 @@ if(NOT ONNXRUNTIME_INCLUDE_DIR OR NOT ONNXRUNTIME_LIB)
 endif()
 
 add_library(${PROJECT_NAME} SHARED
-    src/pnp_solver.cpp
-    src/armor_pipeline.cpp
-    src/pattern_match.cpp
-    src/dual_detector.cpp
-    src/sp_lightbar_geometry.cpp
-    src/detector_registry.cpp
-    src/armor_detector.cpp
+    src/arm/observation.cpp
+    src/arm/color_marker.cpp
+    src/armor/pnp_solver.cpp
+    src/armor/armor_pipeline.cpp
+    src/armor/pattern_match.cpp
+    src/armor/dual_detector.cpp
+    src/armor/single_detector.cpp
+    src/armor/sp_lightbar_geometry.cpp
+    src/armor/vehicle_plate_model.cpp
+    src/common/detector_registry.cpp
+    src/common/calibration_config.cpp
+    src/common/vehicle_profile.cpp
+    src/common/detection_geometry.cpp
+    src/armor/armor_detector.cpp
+)
+
+# 兵种档案的默认目录（config/vehicles）；运行期可用 FORAY_VEHICLE_DIR 覆盖。
+# config 目录同样编进库里，calibration.conf 的兜底路径不依赖当前工作目录。
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    DIESEL_VEHICLE_DIR_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}/config/vehicles"
+    DIESEL_CONFIG_DIR_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}/config"
 )
 
 target_link_libraries(${PROJECT_NAME} PUBLIC Eigen3::Eigen ${OpenCV_LIBS} ${ONNXRUNTIME_LIB} Threads::Threads)
@@ -54,26 +68,115 @@ install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION bin
 )
 install(DIRECTORY include/ DESTINATION include)
+# 兵种档案随包安装：换兵种只改这里，不改代码
+install(DIRECTORY config/vehicles DESTINATION share/${PROJECT_NAME}/config)
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_dependencies(Eigen3 OpenCV)
 
+# 前后端联调入口：前端逐帧检测 -> PnP -> 后端 AimPipeline。
+# 后端是可选依赖：workspace 里没有装后端时跳过，前端仍可单独构建。
+find_package(diesel_vision_backend QUIET)
+if(diesel_vision_backend_FOUND)
+    add_executable(diesel_vision_frontend_backend_bridge tools/backend_bridge.cpp)
+    target_link_libraries(diesel_vision_frontend_backend_bridge PRIVATE
+        ${PROJECT_NAME} diesel_vision_backend::diesel_vision_backend)
+    set_target_properties(diesel_vision_frontend_backend_bridge PROPERTIES
+        INSTALL_RPATH "${ONNXRUNTIME_LIBRARY_DIR}")
+    install(TARGETS diesel_vision_frontend_backend_bridge RUNTIME DESTINATION lib/${PROJECT_NAME})
+endif()
+
+# 步兵/重装自动瞄准入口：前端检测+PnP → 后端跟踪 → 经 platform RoboLink 下发。
+# 需要后端库与海康 SDK（实时相机）；回放/干跑可不接硬件。
+if(diesel_vision_backend_FOUND AND MVS_INCLUDE_DIR AND MVS_LIBRARY)
+    add_executable(diesel_vision_frontend_auto_aim tools/auto_aim.cpp)
+    target_compile_definitions(diesel_vision_frontend_auto_aim PRIVATE
+        FRONTEND_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
+    target_include_directories(diesel_vision_frontend_auto_aim PRIVATE
+        ${MVS_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/tools)
+    target_link_libraries(diesel_vision_frontend_auto_aim PRIVATE
+        ${PROJECT_NAME} diesel_vision_backend::diesel_vision_backend ${MVS_LIBRARY})
+    get_filename_component(AUTOAIM_MVS_DIR "${MVS_LIBRARY}" DIRECTORY)
+    set_target_properties(diesel_vision_frontend_auto_aim PROPERTIES
+        INSTALL_RPATH "${AUTOAIM_MVS_DIR};${ONNXRUNTIME_LIBRARY_DIR}"
+        BUILD_RPATH "${AUTOAIM_MVS_DIR};${ONNXRUNTIME_LIBRARY_DIR}")
+    install(TARGETS diesel_vision_frontend_auto_aim RUNTIME DESTINATION lib/${PROJECT_NAME})
+endif()
+
 # 海康相机调试入口是可选工具，不给生产视觉库增加 MVS 依赖。
+add_executable(arm_marker_sim_bridge src/arm/marker_sim_bridge.cpp)
+target_link_libraries(arm_marker_sim_bridge PRIVATE ${PROJECT_NAME})
+
+# 兵种档案解析入口：只读 config/vehicles/*.conf，不依赖相机 SDK
+add_executable(diesel_vision_frontend_vehicle_profile tools/vehicle_profile_dump.cpp)
+target_link_libraries(diesel_vision_frontend_vehicle_profile PRIVATE ${PROJECT_NAME})
+set_target_properties(diesel_vision_frontend_vehicle_profile PROPERTIES
+    INSTALL_RPATH "${ONNXRUNTIME_LIBRARY_DIR}")
+install(TARGETS diesel_vision_frontend_vehicle_profile RUNTIME DESTINATION lib/${PROJECT_NAME})
+
+# 兵种 dry-run：按档案装配检测/PnP，打印实际消费的 scale/pad/fx；不开相机、不下发控制
+add_executable(diesel_vision_frontend_vehicle_dry_run tools/vehicle_dry_run.cpp)
+target_link_libraries(diesel_vision_frontend_vehicle_dry_run PRIVATE ${PROJECT_NAME})
+set_target_properties(diesel_vision_frontend_vehicle_dry_run PROPERTIES
+    INSTALL_RPATH "${ONNXRUNTIME_LIBRARY_DIR}")
+install(TARGETS diesel_vision_frontend_vehicle_dry_run RUNTIME DESTINATION lib/${PROJECT_NAME})
+
+# 手眼标定要读云台实时姿态（RoboLink）；平台包不在也能构建，只是没有实时姿态
+find_package(diesel_platform_core QUIET)
+
 find_path(MVS_INCLUDE_DIR MvCameraControl.h HINTS /opt/MVS/include $ENV{MVS_HOME}/include)
 find_library(MVS_LIBRARY MvCameraControl HINTS /opt/MVS/lib/64 $ENV{MVS_HOME}/lib/64)
 if(MVS_INCLUDE_DIR AND MVS_LIBRARY)
     add_executable(diesel_vision_frontend_camera_debug tools/camera_debug.cpp)
+    target_compile_definitions(diesel_vision_frontend_camera_debug PRIVATE
+        FRONTEND_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
     target_include_directories(diesel_vision_frontend_camera_debug PRIVATE ${MVS_INCLUDE_DIR})
     target_link_libraries(diesel_vision_frontend_camera_debug PRIVATE ${PROJECT_NAME} ${MVS_LIBRARY})
     get_filename_component(MVS_LIBRARY_DIR "${MVS_LIBRARY}" DIRECTORY)
     set_target_properties(diesel_vision_frontend_camera_debug PROPERTIES
-        INSTALL_RPATH "${MVS_LIBRARY_DIR};${ONNXRUNTIME_LIBRARY_DIR}")
+        INSTALL_RPATH "${MVS_LIBRARY_DIR};${ONNXRUNTIME_LIBRARY_DIR}"
+        BUILD_RPATH "${MVS_LIBRARY_DIR};${ONNXRUNTIME_LIBRARY_DIR}")
     install(TARGETS diesel_vision_frontend_camera_debug RUNTIME DESTINATION lib/${PROJECT_NAME})
+
+    add_executable(diesel_vision_frontend_camera_calibrate tools/camera_calibrate.cpp)
+    target_include_directories(diesel_vision_frontend_camera_calibrate PRIVATE ${MVS_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/tools)
+    target_link_libraries(diesel_vision_frontend_camera_calibrate PRIVATE ${PROJECT_NAME} ${MVS_LIBRARY})
+    set_target_properties(diesel_vision_frontend_camera_calibrate PROPERTIES
+        INSTALL_RPATH "${MVS_LIBRARY_DIR};${ONNXRUNTIME_LIBRARY_DIR}"
+        BUILD_RPATH "${MVS_LIBRARY_DIR};${ONNXRUNTIME_LIBRARY_DIR}")
+    install(TARGETS diesel_vision_frontend_camera_calibrate RUNTIME DESTINATION lib/${PROJECT_NAME})
+
+    add_executable(diesel_vision_frontend_handeye tools/handeye_calibrate.cpp)
+    target_include_directories(diesel_vision_frontend_handeye PRIVATE ${MVS_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/tools)
+    target_link_libraries(diesel_vision_frontend_handeye PRIVATE ${PROJECT_NAME} ${MVS_LIBRARY})
+    set_target_properties(diesel_vision_frontend_handeye PROPERTIES
+        INSTALL_RPATH "${MVS_LIBRARY_DIR};${ONNXRUNTIME_LIBRARY_DIR}"
+        BUILD_RPATH "${MVS_LIBRARY_DIR};${ONNXRUNTIME_LIBRARY_DIR}")
+    install(TARGETS diesel_vision_frontend_handeye RUNTIME DESTINATION lib/${PROJECT_NAME})
+    if(diesel_platform_core_FOUND)
+        target_link_libraries(diesel_vision_frontend_handeye PRIVATE diesel_platform::link)
+        target_compile_definitions(diesel_vision_frontend_handeye PRIVATE HAVE_ROBOLINK=1)
+        # 动云台的现场验证工具：只在这里出现，缺平台包就不构建
+        add_executable(diesel_vision_frontend_gimbal_verify tools/gimbal_handeye_verify.cpp)
+        target_include_directories(diesel_vision_frontend_gimbal_verify PRIVATE ${MVS_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/tools)
+        target_link_libraries(diesel_vision_frontend_gimbal_verify PRIVATE ${PROJECT_NAME} ${MVS_LIBRARY} diesel_platform::link)
+        set_target_properties(diesel_vision_frontend_gimbal_verify PROPERTIES
+            INSTALL_RPATH "${MVS_LIBRARY_DIR};${ONNXRUNTIME_LIBRARY_DIR}"
+            BUILD_RPATH "${MVS_LIBRARY_DIR};${ONNXRUNTIME_LIBRARY_DIR}")
+        install(TARGETS diesel_vision_frontend_gimbal_verify RUNTIME DESTINATION lib/${PROJECT_NAME})
+        message(STATUS "handeye: 已接入 RoboLink 实时姿态；gimbal_verify 已构建")
+    else()
+        message(STATUS "handeye: 未找到 diesel_platform_core，只能 --commanded")
+    endif()
 else()
     message(STATUS "MVS SDK not found: skipping camera-only debug executable")
 endif()
 
 if(BUILD_TESTING)
     find_package(ament_cmake_gtest REQUIRED)
+    ament_add_gtest(test_color_marker test/test_color_marker.cpp)
+    target_link_libraries(test_color_marker ${PROJECT_NAME})
+    ament_add_gtest(test_arm_observation test/test_arm_observation.cpp)
+    target_link_libraries(test_arm_observation ${PROJECT_NAME})
     ament_add_gtest(test_pnp test/test_pnp.cpp)
     target_link_libraries(test_pnp ${PROJECT_NAME})
 
@@ -86,8 +189,31 @@ if(BUILD_TESTING)
     ament_add_gtest(test_dual_detector test/test_dual_detector.cpp)
     target_link_libraries(test_dual_detector ${PROJECT_NAME})
 
+    ament_add_gtest(test_single_detector_decode test/test_single_detector_decode.cpp)
+    target_link_libraries(test_single_detector_decode ${PROJECT_NAME})
+
     ament_add_gtest(test_sp_lightbar_geometry test/test_sp_lightbar_geometry.cpp)
     target_link_libraries(test_sp_lightbar_geometry ${PROJECT_NAME})
+
+    ament_add_gtest(test_vehicle_plate_model test/test_vehicle_plate_model.cpp)
+    target_link_libraries(test_vehicle_plate_model ${PROJECT_NAME})
+
+    ament_add_gtest(test_detection_geometry test/test_detection_geometry.cpp)
+    target_link_libraries(test_detection_geometry ${PROJECT_NAME})
+    target_compile_definitions(test_detection_geometry PRIVATE
+        DIESEL_TEST_VEHICLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config/vehicles"
+        DIESEL_TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures")
+
+    ament_add_gtest(test_calibration_config test/test_calibration_config.cpp)
+    target_link_libraries(test_calibration_config ${PROJECT_NAME})
+    target_compile_definitions(test_calibration_config PRIVATE
+        DIESEL_TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures")
+
+    ament_add_gtest(test_vehicle_profile test/test_vehicle_profile.cpp)
+    target_link_libraries(test_vehicle_profile ${PROJECT_NAME})
+    target_compile_definitions(test_vehicle_profile PRIVATE
+        DIESEL_TEST_VEHICLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config/vehicles"
+        DIESEL_TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures")
 
     ament_add_gtest(test_detector_registry test/test_detector_registry.cpp)
     target_link_libraries(test_detector_registry ${PROJECT_NAME})
