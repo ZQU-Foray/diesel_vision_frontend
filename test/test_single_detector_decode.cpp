@@ -1,0 +1,142 @@
+#include "diesel_vision_frontend/armor/single_detector.hpp"
+
+#include <gtest/gtest.h>
+
+#include <limits>
+#include <vector>
+
+namespace fe = diesel_vision_frontend;
+
+namespace {
+
+// 20 行输出：box(4) + 颜色(red, blue) + 兵种(sentry, infantry) + 4x(x, y, vis)
+std::vector<float> make_channel_first(int count) {
+  return std::vector<float>(static_cast<std::size_t>(20) * count, 0.0F);
+}
+
+void set_row(std::vector<float> &data, int count, int row, int index,
+             float value) {
+  data[static_cast<std::size_t>(row) * count + index] = value;
+}
+
+} // namespace
+
+TEST(SingleDetectorDecode, DecodesColorKindCorners) {
+  const int count = 3;
+  auto data = make_channel_first(count);
+  // 第 0 行：红、哨兵、置信度 0.9；输入画布上四角
+  // (100,100)(200,100)(200,150)(100,150)
+  set_row(data, count, 0, 0, 150.0F); // cx
+  set_row(data, count, 1, 0, 125.0F); // cy
+  set_row(data, count, 2, 0, 100.0F); // w
+  set_row(data, count, 3, 0, 50.0F);  // h
+  set_row(data, count, 4, 0, 0.90F);  // red
+  set_row(data, count, 5, 0, 0.10F);  // blue
+  set_row(data, count, 6, 0, 0.80F);  // sentry
+  set_row(data, count, 7, 0, 0.20F);  // infantry
+  set_row(data, count, 8, 0, 100.0F);
+  set_row(data, count, 9, 0, 100.0F);
+  set_row(data, count, 10, 0, 1.0F);
+  set_row(data, count, 11, 0, 200.0F);
+  set_row(data, count, 12, 0, 100.0F);
+  set_row(data, count, 13, 0, 1.0F);
+  set_row(data, count, 14, 0, 200.0F);
+  set_row(data, count, 15, 0, 150.0F);
+  set_row(data, count, 16, 0, 1.0F);
+  set_row(data, count, 17, 0, 100.0F);
+  set_row(data, count, 18, 0, 150.0F);
+  set_row(data, count, 19, 0, 1.0F);
+
+  // 第 1 行：置信度不足，必须被过滤
+  set_row(data, count, 4, 1, 0.10F);
+  set_row(data, count, 5, 1, 0.10F);
+  set_row(data, count, 6, 1, 0.10F);
+  set_row(data, count, 7, 1, 0.10F);
+
+  // 第 2 行：与第 0 行重叠，NMS 后只剩一个
+  for (int row = 0; row < 8; ++row)
+    set_row(data, count, row, 2, data[row * count + 0]);
+
+  const auto armors =
+      fe::detail::decode_pose_output(data.data(), 20, count, true,
+                                     /*scale=*/0.5, /*pad_x=*/0, /*pad_y=*/0,
+                                     /*conf=*/0.25F, /*iou=*/0.5F);
+  ASSERT_EQ(armors.size(), 1U);
+  EXPECT_EQ(armors[0].id, 0); // 哨兵
+  EXPECT_EQ(armors[0].color, fe::ArmorColor::Red);
+  EXPECT_NEAR(armors[0].confidence, 0.8F, 1e-5F);
+  ASSERT_EQ(armors[0].corners.size(), 4U);
+  EXPECT_NEAR(armors[0].corners[0].x, 200.0F, 1e-3F);
+  EXPECT_NEAR(armors[0].corners[0].y, 200.0F, 1e-3F);
+  EXPECT_NEAR(armors[0].corners[2].x, 400.0F, 1e-3F);
+  EXPECT_NEAR(armors[0].corners[2].y, 300.0F, 1e-3F);
+}
+
+TEST(SingleDetectorDecode, HonoursPaddingAndChannelLast) {
+  const int count = 1;
+  std::vector<float> data(20, 0.0F); // channel-last: [count][rows]
+  auto set = [&](int channel, float v) { data[channel] = v; };
+  set(0, 320.0F);
+  set(1, 240.0F);
+  set(2, 40.0F);
+  set(3, 20.0F);
+  set(4, 0.1F);
+  set(5, 0.9F); // 蓝
+  set(6, 0.2F);
+  set(7, 0.8F); // 步兵
+  // 四角（画布坐标）：(320,240)(360,240)(360,260)(320,260)，减去 pad(20,10)
+  set(8, 320.0F);
+  set(9, 240.0F);
+  set(10, 1.0F);
+  set(11, 360.0F);
+  set(12, 240.0F);
+  set(13, 1.0F);
+  set(14, 360.0F);
+  set(15, 260.0F);
+  set(16, 1.0F);
+  set(17, 320.0F);
+  set(18, 260.0F);
+  set(19, 1.0F);
+  const auto armors = fe::detail::decode_pose_output(
+      data.data(), 20, count, false,
+      /*scale=*/1.0, /*pad_x=*/20, /*pad_y=*/10, 0.25F, 0.5F);
+  ASSERT_EQ(armors.size(), 1U);
+  EXPECT_EQ(armors[0].id, 1);
+  EXPECT_EQ(armors[0].color, fe::ArmorColor::Blue);
+  EXPECT_NEAR(armors[0].corners[0].x, 300.0F, 1e-3F);
+  EXPECT_NEAR(armors[0].corners[0].y, 230.0F, 1e-3F);
+}
+
+TEST(SingleDetectorDecode, RejectsNonFiniteScoreAsInvalid) {
+  const int count = 1;
+  auto data = make_channel_first(count);
+  // 框合法，但颜色/兵种分数为 NaN：必须被显式拒绝，不能因比较副作用漏过。
+  set_row(data, count, 0, 0, 150.0F);
+  set_row(data, count, 1, 0, 125.0F);
+  set_row(data, count, 2, 0, 100.0F);
+  set_row(data, count, 3, 0, 50.0F);
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  set_row(data, count, 4, 0, nan);
+  set_row(data, count, 5, 0, nan);
+  set_row(data, count, 6, 0, nan);
+  set_row(data, count, 7, 0, nan);
+  const auto armors = fe::detail::decode_pose_output(
+      data.data(), 20, count, true, 0.5, 0, 0, 0.25F, 0.5F);
+  EXPECT_TRUE(armors.empty());
+}
+
+TEST(SingleDetectorDecode, RejectsBadBox) {
+  const int count = 1;
+  auto data = make_channel_first(count);
+  set_row(data, count, 4, 0, 0.9F);
+  set_row(data, count, 5, 0, 0.1F);
+  set_row(data, count, 6, 0, 0.8F);
+  set_row(data, count, 7, 0, 0.2F);
+  set_row(data, count, 0, 0, 150.0F);
+  set_row(data, count, 1, 0, 125.0F);
+  set_row(data, count, 2, 0, -10.0F); // 负宽：坏框
+  set_row(data, count, 3, 0, 50.0F);
+  const auto armors = fe::detail::decode_pose_output(
+      data.data(), 20, count, true, 0.5, 0, 0, 0.25F, 0.5F);
+  EXPECT_TRUE(armors.empty());
+}
