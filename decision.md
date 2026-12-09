@@ -333,3 +333,26 @@ Rejected: 只用重投影误差选锚点而不排除镜像解（镜像解会把�
 用上一帧车心补缺失帧（画面会显示一个不存在的位置，比空白更误导）。
 
 Source: `test/test_vehicle_plate_model.cpp`（10 条）；`tools/camera_debug.cpp` 的 `build_overlay`。
+
+## 2026-12-09 配置可移植性与兵种档案内联内参外参（回应 PR #10 review）
+
+Context: review 指出 ① vision.conf 写死 /home/user 绝对路径；② FORAY_ 环境变量未迁 DIESEL_；
+③ 建议把 standard3.conf 的内参/外参拆成 cameras/（内参，与安装无关）+ vehicles/（外参，安装差异）。
+
+Decision:
+- ① 模型路径改可移植：vision.conf 用相对文件名，相对 DIESEL_MODEL_DIR（默认 models/）解析；
+  权重不入库，按机器放置，绝对路径或 --model CLI 仍可覆盖。配置里不再出现 /home/xxx。
+- ② 环境变量迁 DIESEL_ 前缀（DIESEL_VEHICLE_DIR / DIESEL_CALIBRATION_CONF / DIESEL_VISION_CONF /
+  DIESEL_MODEL_DIR），旧 FORAY_ 名保留兼容回退，不破坏现有脚本。
+- ③ **内参与外参保留在同一兵种档案内联**，不拆 cameras/ + vehicles/。
+
+Reason（③ 为何不拆）: 兵种档案是「一台机器人的完整标定快照」——内参 + 手眼外参 + 板几何 + 模型输入
+原子地放在一个 conf，换兵种 = 换一个文件，无跨文件相对路径解析的脆弱性。当前规模（少量兵种、同型相机）
+内联自包含最简单、最不易错。拆成 cameras/ 共享内参虽减少重复，但引入跨文件引用与路径解析，
+收益（去重）在小规模下不抵复杂度。
+
+Alternatives: 按 review 拆 cameras/<camera>.yaml（内参）+ vehicles/<robot>.conf（外参引用内参）。
+Rejected（当前）: 跨文件引用增加解析与出错面；若未来兵种/相机型号增多、内参重复成为负担，再重构为共享 cameras/。
+
+Source: config/vision.conf、config/vehicles/*.conf、src/common/vehicle_profile.cpp、
+src/common/calibration_config.cpp、src/armor/armor_detector.cpp（resolve_model_path）。

@@ -43,9 +43,12 @@ std::string resolve_relative(const std::string &value,
 
 std::string calibration_config_path() {
   std::vector<std::string> candidates;
-  if (const char *from_env = std::getenv("FORAY_CALIBRATION_CONF");
-      from_env != nullptr && *from_env != '\0') {
-    candidates.emplace_back(from_env);
+  // DIESEL_ 前缀为主，FORAY_ 旧名兼容回退。
+  const char *cal_env = std::getenv("DIESEL_CALIBRATION_CONF");
+  if (cal_env == nullptr || *cal_env == '\0')
+    cal_env = std::getenv("FORAY_CALIBRATION_CONF");
+  if (cal_env != nullptr && *cal_env != '\0') {
+    candidates.emplace_back(cal_env);
   }
   candidates.emplace_back("config/calibration.conf");
   candidates.emplace_back("../config/calibration.conf");

@@ -127,8 +127,9 @@ struct VehicleProfile {
   std::string warning_text() const;
 };
 
-/// 车种配置目录：环境变量 FORAY_VEHICLE_DIR 优先（相对路径按当前目录解析），
-/// 否则用编译期默认的 \`<package>/config/vehicles\`。
+/// 车种配置目录：环境变量 DIESEL_VEHICLE_DIR（旧名 FORAY_VEHICLE_DIR 兼容）
+/// 优先（相对路径按当前目录解析）， 否则用编译期默认的
+/// \`<package>/config/vehicles\`。
 std::string vehicle_profile_dir();
 
 /// 车种配置文件路径：\`<dir>/<name>.conf\`。name 含路径分隔符时抛

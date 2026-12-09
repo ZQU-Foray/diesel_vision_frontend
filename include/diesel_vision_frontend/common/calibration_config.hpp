@@ -14,7 +14,8 @@ struct CalibrationConfigValue {
 };
 
 /// 查找 calibration.conf，顺序：
-///   1. 环境变量 FORAY_CALIBRATION_CONF（显式指定，必须存在）；
+///   1. 环境变量 DIESEL_CALIBRATION_CONF（旧名 FORAY_CALIBRATION_CONF
+///   兼容）（显式指定，必须存在）；
 ///   2. ./config/calibration.conf（仓库根目录跑）；
 ///   3. ../config/calibration.conf（build/ 目录跑）；
 ///   4. 编译期默认 <package>/config/calibration.conf。

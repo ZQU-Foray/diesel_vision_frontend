@@ -17,7 +17,7 @@ void usage() {
       << "用法: diesel_vision_frontend_vehicle_profile [--vehicle NAME ...] "
          "[--dir VEHICLE_DIR] [--distance-m D]\n"
          "  不给 --vehicle 时依次打印 standard3 / hero / sentry。\n"
-         "  --dir 覆盖配置目录（等价于环境变量 FORAY_VEHICLE_DIR）。\n"
+         "  --dir 覆盖配置目录（等价于环境变量 DIESEL_VEHICLE_DIR）。\n"
          "  只读配置，不打开相机、不发控制。\n";
 }
 
@@ -41,7 +41,7 @@ int main(int argc, char **argv) {
       if (arg == "--vehicle") {
         names.push_back(value);
       } else if (arg == "--dir") {
-        setenv("FORAY_VEHICLE_DIR", value.c_str(), 1);
+        setenv("DIESEL_VEHICLE_DIR", value.c_str(), 1);
       } else if (arg == "--distance-m") {
         distance_m = std::stod(value);
       } else {

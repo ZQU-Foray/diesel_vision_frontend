@@ -626,7 +626,10 @@ std::string VehicleProfile::describe() const {
 }
 
 std::string vehicle_profile_dir() {
-  const char *from_env = std::getenv("FORAY_VEHICLE_DIR");
+  // DIESEL_ 前缀为主，FORAY_ 旧名兼容回退。
+  const char *from_env = std::getenv("DIESEL_VEHICLE_DIR");
+  if (from_env == nullptr || *from_env == '\0')
+    from_env = std::getenv("FORAY_VEHICLE_DIR");
   if (from_env != nullptr && *from_env != '\0') {
     return from_env;
   }
@@ -652,7 +655,7 @@ VehicleProfile load_vehicle_profile_from_file(const std::string &path) {
   std::ifstream stream(path);
   if (!stream) {
     throw VehicleProfileError("兵种配置打不开: " + path +
-                              "（FORAY_VEHICLE_DIR=" + vehicle_profile_dir() +
+                              "（DIESEL_VEHICLE_DIR=" + vehicle_profile_dir() +
                               "）");
   }
   const EntryMap entries = parse_entries(stream, path);

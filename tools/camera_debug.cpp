@@ -30,7 +30,9 @@ namespace {
 
 /// 从 vision.conf 里取 armor.pose_model；找不到返回空串，由调用方报错。
 std::string pose_model_from_config() {
-  const char *env = std::getenv("FORAY_VISION_CONF");
+  const char *env = std::getenv("DIESEL_VISION_CONF");
+  if (env == nullptr || *env == '\0')
+    env = std::getenv("FORAY_VISION_CONF");
 #ifdef FRONTEND_CONFIG_DIR
   const std::string path =
       env != nullptr ? env : std::string(FRONTEND_CONFIG_DIR) + "/vision.conf";

@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <opencv2/core/persistence.hpp>
@@ -11,6 +13,18 @@
 
 namespace diesel_vision_frontend {
 namespace {
+
+// 模型权重不入库（大二进制），路径按机器配置：绝对路径直接用；相对路径相对
+// DIESEL_MODEL_DIR（默认 models/）解析，避免在配置里写死 /home/xxx 本机路径。
+std::string resolve_model_path(const std::string &path) {
+  namespace fs = std::filesystem;
+  if (path.empty() || fs::path(path).is_absolute())
+    return path;
+  const char *dir = std::getenv("DIESEL_MODEL_DIR");
+  const fs::path base =
+      (dir != nullptr && *dir != '\0') ? fs::path(dir) : fs::path("models");
+  return (base / path).lexically_normal().string();
+}
 
 ArmorCorners to_armor_corners(const std::vector<cv::Point2f> &corners) {
   // 约定：0=左上、1=右上、2=右下、3=左下
@@ -49,7 +63,7 @@ std::string fixed3(double value) {
 void parse_models(const DetectorConfig &config, ArmorDetectorOptions &options) {
   // 单模型：一个 ONNX 同时出框/四角/颜色/兵种，只需 pose_model。
   // pattern_model 为旧双模型遗留键，给了也忽略（不再使用）。
-  options.pose_model = config.param("pose_model");
+  options.pose_model = resolve_model_path(config.param("pose_model"));
   options.pattern_model = config.param("pattern_model");
   if (options.pose_model.empty()) {
     throw std::invalid_argument("detector 'armor' requires pose_model");
