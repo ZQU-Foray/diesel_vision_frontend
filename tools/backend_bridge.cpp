@@ -9,9 +9,11 @@
 #include "diesel_vision_backend/armor/observation.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fe = diesel_vision_frontend;
@@ -78,13 +80,16 @@ int main(int argc, char **argv) {
     files.resize(max_frames);
 
   int frames = 0, valid = 0, det_total = 0;
+  const auto t0 = std::chrono::steady_clock::now();
   for (const auto &path : files) {
     cv::Mat img = cv::imread(path);
     if (img.empty())
       continue;
     const auto detected = detector.detect(img);
     const auto result = fe::process_armor_solver(detected.armors, solver, size);
-    const double t = frames * 0.02;
+    const double t =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
+            .count();
     std::vector<be::Observation> obs;
     int plate_index = 0;
     for (const auto &armor : result.armors) {
@@ -117,6 +122,7 @@ int main(int argc, char **argv) {
     ++frames;
     if (out.valid)
       ++valid;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
     std::printf("%s dets=%zu valid=%d reason=%s yaw=%.4f pitch=%.4f\n",
                 path.c_str(), obs.size(), out.valid ? 1 : 0, out.reason.c_str(),
                 out.angles.yaw_rad, out.angles.pitch_rad);

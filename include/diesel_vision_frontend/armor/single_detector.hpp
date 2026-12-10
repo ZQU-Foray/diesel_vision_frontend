@@ -21,8 +21,9 @@ struct SingleDetectorOptions {
   int input_w = 640;
   int input_h = 480;
   int intra_op_threads = 0;
-  float conf_thres = 0.25F;
+  float conf_thres = 0.30F; ///< 候选检出阈值
   float iou_thres = 0.5F;
+  float color_margin = 0.15F; ///< |P红-P蓝| 小于此值→颜色 Unknown（不确认敌我）
 };
 
 namespace detail {
@@ -30,11 +31,10 @@ namespace detail {
 /// 纯解码：把 [rows, count] 的原始输出（可 channel-first 或 channel-last）转成
 /// ArmorDetection。scale/pad 用于把输入画布坐标还原到原图；不依赖 ONNX，
 /// 便于单测覆盖颜色/兵种分支、四角顺序与 NMS。
-std::vector<ArmorDetection> decode_pose_output(const float *data, int rows,
-                                               int count, bool channel_first,
-                                               double scale, int pad_x,
-                                               int pad_y, float conf_thres,
-                                               float iou_thres);
+std::vector<ArmorDetection>
+decode_pose_output(const float *data, int rows, int count, bool channel_first,
+                   double scale, int pad_x, int pad_y, float conf_thres,
+                   float iou_thres, float color_margin = 0.15F);
 
 } // namespace detail
 

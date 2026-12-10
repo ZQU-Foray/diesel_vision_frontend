@@ -87,11 +87,10 @@ std::vector<float> prepare(const cv::Mat &bgr, int canvas_w, int canvas_h,
 
 namespace detail {
 
-std::vector<ArmorDetection> decode_pose_output(const float *data, int rows,
-                                               int count, bool channel_first,
-                                               double scale, int pad_x,
-                                               int pad_y, float conf_thres,
-                                               float iou_thres) {
+std::vector<ArmorDetection>
+decode_pose_output(const float *data, int rows, int count, bool channel_first,
+                   double scale, int pad_x, int pad_y, float conf_thres,
+                   float iou_thres, float color_margin) {
   auto at = [&](int channel, int index) {
     return channel_first ? data[channel * count + index]
                          : data[index * rows + channel];
@@ -113,7 +112,10 @@ std::vector<ArmorDetection> decode_pose_output(const float *data, int rows,
       continue;
     Candidate candidate;
     candidate.score = score;
-    candidate.color = red >= blue ? ArmorColor::Red : ArmorColor::Blue;
+    // 红蓝差距过小→颜色不可靠→Unknown，不据此确认敌我（颜色未验收）。
+    candidate.color = (std::abs(red - blue) < color_margin)
+                          ? ArmorColor::Unknown
+                          : (red >= blue ? ArmorColor::Red : ArmorColor::Blue);
     candidate.kind = sentry >= infantry ? 0 : 1;
     const float cx = static_cast<float>((at(0, i) - pad_x) / scale);
     const float cy = static_cast<float>((at(1, i) - pad_y) / scale);
@@ -152,7 +154,8 @@ public:
         session_(env_, options.model.c_str(),
                  make_options(options.intra_op_threads)),
         input_w_(options.input_w), input_h_(options.input_h),
-        conf_(options.conf_thres), iou_(options.iou_thres) {
+        conf_(options.conf_thres), iou_(options.iou_thres),
+        color_margin_(options.color_margin) {
     Ort::AllocatorWithDefaultOptions allocator;
     const auto name = session_.GetInputNameAllocated(0, allocator);
     input_name_ = name.get();
@@ -189,9 +192,16 @@ public:
     const bool channel_first = dims[1] <= 32;
     const int rows = static_cast<int>(channel_first ? dims[1] : dims[2]);
     const int count = static_cast<int>(channel_first ? dims[2] : dims[1]);
-    frame.armors = detail::decode_pose_output(outputs[0].GetTensorData<float>(),
-                                              rows, count, channel_first, scale,
-                                              pad_x, pad_y, conf_, iou_);
+    // 模型契约检查：本前端按 20 行（4框+4类别+12关键点）解码；换权重输出布局
+    // 不符时显式报错，避免静默错解（如把解耦颜色/兵种当成联合类别）。
+    if (rows != 20)
+      throw std::runtime_error(
+          "single detector model contract: expected 20 output rows "
+          "(4 box + 4 class + 12 keypoint), got " +
+          std::to_string(rows));
+    frame.armors = detail::decode_pose_output(
+        outputs[0].GetTensorData<float>(), rows, count, channel_first, scale,
+        pad_x, pad_y, conf_, iou_, color_margin_);
     frame.postprocess_ms = elapsed_ms(post);
     frame.pose_candidates = frame.armors.size();
     frame.pattern_candidates = 0;
@@ -215,6 +225,7 @@ private:
   int input_h_;
   float conf_;
   float iou_;
+  float color_margin_;
 };
 
 SingleDetector::SingleDetector(const SingleDetectorOptions &options)

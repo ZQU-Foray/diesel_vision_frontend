@@ -140,3 +140,20 @@ TEST(SingleDetectorDecode, RejectsBadBox) {
       data.data(), 20, count, true, 0.5, 0, 0, 0.25F, 0.5F);
   EXPECT_TRUE(armors.empty());
 }
+
+TEST(SingleDetectorDecode, AmbiguousColorIsUnknown) {
+  const int count = 1;
+  auto data = make_channel_first(count);
+  set_row(data, count, 0, 0, 150.0F);
+  set_row(data, count, 1, 0, 125.0F);
+  set_row(data, count, 2, 0, 100.0F);
+  set_row(data, count, 3, 0, 50.0F);
+  set_row(data, count, 4, 0, 0.50F); // red
+  set_row(data, count, 5, 0, 0.45F); // blue：差 0.05 < 0.15 → Unknown
+  set_row(data, count, 6, 0, 0.80F);
+  set_row(data, count, 7, 0, 0.20F);
+  const auto armors = fe::detail::decode_pose_output(
+      data.data(), 20, count, true, 0.5, 0, 0, 0.30F, 0.5F, 0.15F);
+  ASSERT_EQ(armors.size(), 1U);
+  EXPECT_EQ(armors[0].color, fe::ArmorColor::Unknown);
+}

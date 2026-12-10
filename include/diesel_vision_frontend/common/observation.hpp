@@ -12,7 +12,11 @@
 namespace diesel_vision_frontend {
 
 /// 装甲板外观属性；只描述检测结果，不包含跟踪器的局部板号。
-enum class ArmorColor { Blue, Red };
+enum class ArmorColor {
+  Blue,
+  Red,
+  Unknown
+}; ///< Unknown=红蓝不可靠，不得据此确认敌我
 enum class ArmorType { Big, Small };
 
 /// 前端输出的逐帧观测，是前端与后端之间唯一的逐帧契约。
