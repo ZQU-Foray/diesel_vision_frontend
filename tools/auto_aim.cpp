@@ -182,6 +182,11 @@ int main(int argc, char **argv) {
       o.normal_camera = Eigen::Vector3d(n[0], n[1], n[2]);
       o.armor_id = plate_index++ % 3;
       o.target_type = armor.detection.id;
+      o.armor_color = armor.detection.color == fe::ArmorColor::Red
+                          ? be::ArmorColor::Red
+                      : armor.detection.color == fe::ArmorColor::Blue
+                          ? be::ArmorColor::Blue
+                          : be::ArmorColor::Unknown;
       o.normal_valid = true;
       o.reprojection_error = armor.pose.reprojection_error;
       o.confidence = armor.detection.confidence;

@@ -35,7 +35,8 @@ struct Observation {
   double confidence = 0.0;
   std::uint64_t stamp_ns = 0; ///< 该帧采样时刻；0 表示调用方尚未打时间戳
   std::uint8_t source = 0; ///< 0=自身相机；1=队友共享（预留）
-  int armor_id = -1;       ///< 装甲板语义编号；非装甲板目标为 -1
+  int armor_id = -1; ///< 局部板号 0..3（与后端同口径）；单模型不识板号时
+                     ///< -1，由跟踪按几何推断
   std::optional<ArmorColor> armor_color; ///< 检测得到的灯色；非装甲板无值
   std::optional<ArmorType> armor_type; ///< 检测得到的板规格；非装甲板无值
   double reprojection_error = 0.0; ///< 像素；无 PnP 时为 0

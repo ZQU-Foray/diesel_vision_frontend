@@ -109,6 +109,11 @@ int main(int argc, char **argv) {
       // 只为避免融合层把不同目标并成一块板。
       o.armor_id = plate_index++ % 3;
       o.target_type = armor.detection.id;
+      o.armor_color = armor.detection.color == fe::ArmorColor::Red
+                          ? be::ArmorColor::Red
+                      : armor.detection.color == fe::ArmorColor::Blue
+                          ? be::ArmorColor::Blue
+                          : be::ArmorColor::Unknown;
       o.normal_valid = true;
       o.reprojection_error = armor.pose.reprojection_error;
       o.confidence = armor.detection.confidence;
