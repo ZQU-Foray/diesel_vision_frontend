@@ -1,4 +1,4 @@
-#include "diesel_vision_frontend/pnp_solver.hpp"
+#include "diesel_vision_frontend/armor/pnp_solver.hpp"
 
 #include <Eigen/Dense>
 #include <cmath>
@@ -142,6 +142,7 @@ PnPResult Solver::solve(const ArmorCorners &corners,
   // 相机系到云台系
   cv::Matx33d R_armor2camera;
   cv::Rodrigues(rvec, R_armor2camera); // 转化到cv的
+  result.R_armor2camera = R_armor2camera;
   cv::Matx33d R_armor2gimbal = camera2gimbal_.R * R_armor2camera;
   cv::Vec3d t_armor2gimbal =
       camera2gimbal_.R * result.tvec_in_camera + camera2gimbal_.t;

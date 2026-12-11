@@ -1,5 +1,76 @@
 # 关键工程决策日志
 
+## 2026-12-11：解耦颜色/兵种头与未知板号（更正联合四类误判）
+
+**更正**：本日早先「联合四类 argmax」的判断有误。实测探针（q06 last.onnx，val 帧）证明
+`[1,20,N]` 的类别 4 行是**解耦头**：ch4=红 / ch5=蓝（颜色分支），ch6=哨兵 / ch7=步兵（兵种分支）。
+每帧**一个颜色通道 + 一个兵种通道同时高**（蓝步兵 ch5=0.998&ch7=0.998；红步兵 ch4=0.870&ch7=0.824；
+蓝哨兵 ch5=0.985&ch6=0.997；红哨兵 ch4=0.989&ch6=0.996）——联合四类只会有一个通道高。
+训练侧 `factorized_loss.py` 亦按 ch4=joint[0]+[1]、ch5=[2]+[3]、ch6=[0]+[2]、ch7=[1]+[3] 构造目标。
+联合 argmax 会把**红步兵误判成哨兵**，故解码改回：颜色 argmax(ch4,ch5)、兵种 argmax(ch6,ch7)，
+置信度 min(颜色分, 兵种分)，候选阈值 0.30。
+
+颜色确认保留谨慎口径：Jetson 蓝色视频高分红蓝错判仍在，本模型默认颜色 `Unknown`（`confirm_color=false`），
+只有独立颜色验收通过才显式启用确认。单模型只给兵种、不给稳定局部板号，前端 `target_type` 保留兵种、
+`armor_id=-1`，由后端几何关联。
+
+
+## 2026-12-08 装甲板观测字段
+
+前端逐帧 `Observation` 增加可选装甲板颜色与规格，直接复制双模型唯一配对后的检测结果；不改变模型推理、PnP 与其他目标类型的输出。目标编号仍是前端语义类别，下游装配负责明确映射；前端不生成跟踪器局部板号。
+同时修正法向坐标系：原先 `normal_camera` 由云台系旋转矩阵求得，与 `xyz_camera` 混用；现从 PnP 相机系旋转矩阵求法向。非单位相机外参时此差异会影响后端板朝向和车心估计。
+
+## 2026-12-04 Q-14：档案决定 letterbox 内容，权重决定张量画布
+
+Context: Q-12 加了 `config/vehicles/*.conf` 与 `VehicleProfile`，但检测器仍硬编码 640 方画布、
+PnP 仍只认 `--calibration`/默认路径，档案只有工具在用。档案里 `model.input_w/h` 是 640×480
+（Q-06 的重训输入），而现在仓库里能跑的 Pose/Pattern 权重都是 640×640 方画布。
+
+Decision: `LetterboxGeometry` 由档案派生（`scale=min(w/W,h/H)`、内容尺寸、居中 pad），
+`DualDetector` 按这份几何缩放/填充/去 letterbox；张量画布仍由权重输入张量决定，档案的输入区域
+必须放得下（否则构造期报错并打印两边数值）。两者尺寸不同时只打一行 warning：内容按档案放置，
+多出的行列保持 114 填充。PnP 内参与板尺寸一律来自档案，`uncalibrated` 时置 `pnp_disabled`、
+不建 Solver，**绝不使用占位内参或别的默认标定路径**。
+
+Reason: 档案是"这辆车怎么拍"的唯一来源，权重是"网络吃什么形状"的唯一来源，二者职责不同，
+不该互相覆盖；把两者强行统一（画布=档案尺寸）会让今天能跑的 640×640 权重在默认路径上直接报错，
+违反"默认行为不变"。这条规则也让 Q-06 的 480×640 权重落地时零改代码自动收敛。
+
+Alternatives:
+- 画布严格等于 `model.input_*`：语义最干净，但今天的权重会报错，默认路径直接不可用；
+- 传参粒度停在 `side`：改不动 padding，hero/sentry 的居中填充仍然错。
+
+Rejected: 让检测器自己按图像尺寸重算 scale 而不看档案（那就是今天的问题：160 行的填充分布由代码猜）。
+
+Consequences: 标准步兵今天的输出逐位不变（12 帧 diff=0）；hero/sentry 从"无 padding 的左上对齐"
+变成档案声明的居中填充，且 PnP 明确禁用（它们没有内参）。
+
+## 2026-11-21 用可解释标记板先验证相机链
+
+用户要求接模拟相机，不等待YOLO训练。新增arm/color_marker消费BGR像素，四色阈值与唯一连通区域取圆心，
+使用已知40mm圆心方形模型做PnP，不复用装甲板角点/灯条约定。专用模拟标记板非通用识别器，不注册假业务检测器。
+缺点/重复颜色/PnP异常或重投影>1px直接无效；阈值、最小面积5px²和颜色均为合成测试参数，实机须换真实方案或标定。
+图像适配器只做读图/调用/标注保存/相机系输出，不链接后端、不读取仿真物体真值。
+四点平面PnP仍可能退化/歧义，重投影低不证明实物精度；本阶段验证图像驱动链路而非完成手眼或工业抓取。
+
+## 2026-11-14 include业务分区（覆盖旧路径）
+
+头文件与src同步按业务分区；装甲板armor/、机械臂arm/，前端检测抽象放common/。所有仓内源码、工具与测试include同步更新。库目标、命名空间和算法不变；这是公共包含路径破坏性变更，不保留旧路径转发头，外部调用方须同步改include。未改其他工作区或历史模拟器源码，未commit/push。
+
+
+## 2026-11-14 源码业务分区
+
+按本人要求，将装甲板实现迁入src/armor，机械臂实现归src/arm，跨业务注册表归src/common。CMake同步源文件路径，公共头文件/命名空间/算法不变。前端观测校验由inline移为src/arm/observation.cpp，测试语义不变。未commit/push，PR仍到dev。
+
+## 2026-11-14 机械臂职责与命名
+
+- 从 origin/dev ac11181 建立 feat/arm-frontend，PR目标dev；未commit/push。
+- 新增ArmObservation完整相机系旋转/平移契约和数值检查，namespace diesel_vision_frontend。
+- 无相机/数据集，不实现假识别器；未改变既有Detector/Observation契约。
+- interfaces正式消息与前后端装配适配待评审。
+
+保持最新dev的PnP在前端、坐标转换/运动学在后端边界，不迁入旧foray_arm四轴演示的OpenCV依赖。旧冲突工作区完整保留，新目录为隔离Git工作树，不另建远端仓库。
+
 > 记录 fork patch、换版本、**破坏性接口变更**、架构取舍。
 > 格式见 `foray_docs/repository_structure.md` §7.2。
 
@@ -249,3 +320,54 @@ Reason: 编译期注册无新依赖、可在单测里直接验证；配置与实
 Source: 迁移计划 I5（dev_task `vision-front-backend-split`）；`test/test_detector_registry.cpp` 用假检测器验证「一个实现 + 一行注册 + 一段配置」即可接入。
 
 Rejected: 运行时 `dlopen` 插件（新增依赖、跨平台与符号可见性问题）；用 `std::variant` 枚举所有目标类型（每加一类都要改核心头与所有消费方）；YAML 配置（为一行配置引入 yaml-cpp）。
+
+---
+
+## Decision
+
+Date: 2026-12-01
+
+Context: 相机调试台只能看到"检测到的这块板"，看不到"整车四块板在哪"。要判断板号、遮挡和半径是否合理，
+画面上必须直接看到由车心推出来的另外三块板。后端已有 11 维 EKF 的车心，但本仓是 L3、后端是 L4，
+不能反向依赖；调试台本身也不跑跟踪。
+
+Decision:
+- 新增 `armor/vehicle_plate_model`：纯几何、无状态，保留一份与后端 `TargetState` 同口径的四板模型。
+- 反推车心只用"唯一正解"的 PnP 板（`pnp_ambiguous=false`），外法向取 `R*(0,0,1)`，与 PnP 内部
+  "只看到正面"的判据同源；外法向竖直（水平分量退化）时明确拒绝，不猜朝向。
+- 调试台按 `--vehicle-radius-mm` 才启用：半径没有实测值就不画，避免把默认数字当标定值。
+- 车心与朝向做指数平滑且只用于绘制；跨 ±pi 用最短弧插值。
+
+Reason: 几何必须与跟踪器同口径，否则画出来的四板与后端算的板位对不上，调试结论会反过来误导标定。
+把"反推车心"放在前端而不是等后端 EKF，是因为调试台要能在没有跟踪、只有单帧的情况下判断单板 PnP 是否可信。
+
+Alternatives: 在调试台里直接依赖后端的 `Target` / `Tracker`（违反 L3→L4 依赖方向）；
+只画单板、靠人脑补另外三块（判断不了半径与板号）；用固定默认半径画四板（把未标定数字当实测）。
+
+Rejected: 只用重投影误差选锚点而不排除镜像解（镜像解会把整圈板翻到车体另一侧）；
+用上一帧车心补缺失帧（画面会显示一个不存在的位置，比空白更误导）。
+
+Source: `test/test_vehicle_plate_model.cpp`（10 条）；`tools/camera_debug.cpp` 的 `build_overlay`。
+
+## 2026-12-09 配置可移植性与兵种档案内联内参外参（回应 PR #10 review）
+
+Context: review 指出 ① vision.conf 写死 /home/user 绝对路径；② FORAY_ 环境变量未迁 DIESEL_；
+③ 建议把 standard3.conf 的内参/外参拆成 cameras/（内参，与安装无关）+ vehicles/（外参，安装差异）。
+
+Decision:
+- ① 模型路径改可移植：vision.conf 用相对文件名，相对 DIESEL_MODEL_DIR（默认 models/）解析；
+  权重不入库，按机器放置，绝对路径或 --model CLI 仍可覆盖。配置里不再出现 /home/xxx。
+- ② 环境变量迁 DIESEL_ 前缀（DIESEL_VEHICLE_DIR / DIESEL_CALIBRATION_CONF / DIESEL_VISION_CONF /
+  DIESEL_MODEL_DIR），旧 FORAY_ 名保留兼容回退，不破坏现有脚本。
+- ③ **内参与外参保留在同一兵种档案内联**，不拆 cameras/ + vehicles/。
+
+Reason（③ 为何不拆）: 兵种档案是「一台机器人的完整标定快照」——内参 + 手眼外参 + 板几何 + 模型输入
+原子地放在一个 conf，换兵种 = 换一个文件，无跨文件相对路径解析的脆弱性。当前规模（少量兵种、同型相机）
+内联自包含最简单、最不易错。拆成 cameras/ 共享内参虽减少重复，但引入跨文件引用与路径解析，
+收益（去重）在小规模下不抵复杂度。
+
+Alternatives: 按 review 拆 cameras/<camera>.yaml（内参）+ vehicles/<robot>.conf（外参引用内参）。
+Rejected（当前）: 跨文件引用增加解析与出错面；若未来兵种/相机型号增多、内参重复成为负担，再重构为共享 cameras/。
+
+Source: config/vision.conf、config/vehicles/*.conf、src/common/vehicle_profile.cpp、
+src/common/calibration_config.cpp、src/armor/armor_detector.cpp（resolve_model_path）。

@@ -21,6 +21,7 @@ struct ArmorSize {
 struct PnPResult {
   cv::Vec3d rvec_in_camera; // PnP 原始结果
   cv::Vec3d tvec_in_camera;
+  cv::Matx33d R_armor2camera; // 与 tvec_in_camera 同坐标系
   cv::Matx33d R_armor2gimbal; // 装甲板系-云台系
   cv::Vec3d t_armor2gimbal;   // 装甲板中心在云台系的位置
   float reprojection_error{};

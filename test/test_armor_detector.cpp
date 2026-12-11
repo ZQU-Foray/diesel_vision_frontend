@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <string>
 
-#include "diesel_vision_frontend/armor_detector.hpp"
+#include "diesel_vision_frontend/armor/armor_detector.hpp"
 
 namespace diesel_vision_frontend {
 namespace {
@@ -49,13 +49,19 @@ TEST(ArmorDetectorTest,
   const auto observations = detector.detect(bgr, 123456U);
   ASSERT_FALSE(observations.empty());
   EXPECT_EQ(detector.last_frame().armors.size(), observations.size());
-  for (const Observation &observation : observations) {
+  for (std::size_t i = 0; i < observations.size(); ++i) {
+    const Observation &observation = observations[i];
+    const ArmorDetection &detection = detector.last_frame().armors[i];
     EXPECT_EQ(observation.target_class, TargetClass::Armor);
     EXPECT_EQ(observation.stamp_ns, 123456U);
     EXPECT_EQ(observation.source,
               static_cast<std::uint8_t>(ObservationSource::OwnCamera));
     EXPECT_GE(observation.confidence, 0.0);
     EXPECT_LE(observation.confidence, 1.0);
+    ASSERT_TRUE(observation.armor_color.has_value());
+    ASSERT_TRUE(observation.armor_type.has_value());
+    EXPECT_EQ(*observation.armor_color, detection.color);
+    EXPECT_EQ(*observation.armor_type, detection.type);
     // 无标定时只保证像素四角，位置/法向必须显式标记无效
     EXPECT_FALSE(observation.normal_valid);
     EXPECT_DOUBLE_EQ(observation.xyz_camera[2], 0.0);

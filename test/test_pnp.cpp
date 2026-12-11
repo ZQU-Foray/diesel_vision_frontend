@@ -7,7 +7,7 @@
 #include <limits>
 #include <opencv2/calib3d.hpp>
 
-#include "diesel_vision_frontend/pnp_solver.hpp"
+#include "diesel_vision_frontend/armor/pnp_solver.hpp"
 
 using namespace diesel_vision_frontend;
 
@@ -89,6 +89,12 @@ std::vector<cv::Point3f> object_points{
   EXPECT_NEAR(result.t_armor2gimbal[2], 2.02, 1e-3); // 2.0 + 0.02
   cv::Matx33d expected_R_armor2gimbal;
   cv::Rodrigues(rvec, expected_R_armor2gimbal);
+  for (int row = 0; row < 3; ++row) {
+    for (int col = 0; col < 3; ++col) {
+      EXPECT_NEAR(result.R_armor2camera(row, col),
+                  expected_R_armor2gimbal(row, col), 1e-3);
+    }
+  }
   expected_R_armor2gimbal = R_camera2gimbal * expected_R_armor2gimbal;
   for (int row = 0; row < 3; ++row) {
     for (int col = 0; col < 3; ++col) {
