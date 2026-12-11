@@ -9,7 +9,7 @@ namespace fe = diesel_vision_frontend;
 
 namespace {
 
-// 20 行输出：box(4) + 颜色(red, blue) + 兵种(sentry, infantry) + 4x(x, y, vis)
+// 20 行输出：box(4) + 联合四类(红哨兵、红步兵、蓝哨兵、蓝步兵) + 4x(x, y, vis)
 std::vector<float> make_channel_first(int count) {
   return std::vector<float>(static_cast<std::size_t>(20) * count, 0.0F);
 }
@@ -30,10 +30,10 @@ TEST(SingleDetectorDecode, DecodesColorKindCorners) {
   set_row(data, count, 1, 0, 125.0F); // cy
   set_row(data, count, 2, 0, 100.0F); // w
   set_row(data, count, 3, 0, 50.0F);  // h
-  set_row(data, count, 4, 0, 0.90F);  // red
-  set_row(data, count, 5, 0, 0.10F);  // blue
-  set_row(data, count, 6, 0, 0.80F);  // sentry
-  set_row(data, count, 7, 0, 0.20F);  // infantry
+  set_row(data, count, 4, 0, 0.90F);  // red_sentry
+  set_row(data, count, 5, 0, 0.10F);  // red_infantry
+  set_row(data, count, 6, 0, 0.60F);  // blue_sentry
+  set_row(data, count, 7, 0, 0.20F);  // blue_infantry
   set_row(data, count, 8, 0, 100.0F);
   set_row(data, count, 9, 0, 100.0F);
   set_row(data, count, 10, 0, 1.0F);
@@ -57,14 +57,15 @@ TEST(SingleDetectorDecode, DecodesColorKindCorners) {
   for (int row = 0; row < 8; ++row)
     set_row(data, count, row, 2, data[row * count + 0]);
 
-  const auto armors =
-      fe::detail::decode_pose_output(data.data(), 20, count, true,
-                                     /*scale=*/0.5, /*pad_x=*/0, /*pad_y=*/0,
-                                     /*conf=*/0.25F, /*iou=*/0.5F);
+  const auto armors = fe::detail::decode_pose_output(
+      data.data(), 20, count, true,
+      /*scale=*/0.5, /*pad_x=*/0, /*pad_y=*/0,
+      /*conf=*/0.25F, /*iou=*/0.5F,
+      /*color_margin=*/0.15F, /*confirm_color=*/true);
   ASSERT_EQ(armors.size(), 1U);
   EXPECT_EQ(armors[0].id, 0); // 哨兵
   EXPECT_EQ(armors[0].color, fe::ArmorColor::Red);
-  EXPECT_NEAR(armors[0].confidence, 0.8F, 1e-5F);
+  EXPECT_NEAR(armors[0].confidence, 0.9F, 1e-5F);
   ASSERT_EQ(armors[0].corners.size(), 4U);
   EXPECT_NEAR(armors[0].corners[0].x, 200.0F, 1e-3F);
   EXPECT_NEAR(armors[0].corners[0].y, 200.0F, 1e-3F);
@@ -81,9 +82,9 @@ TEST(SingleDetectorDecode, HonoursPaddingAndChannelLast) {
   set(2, 40.0F);
   set(3, 20.0F);
   set(4, 0.1F);
-  set(5, 0.9F); // 蓝
+  set(5, 0.2F);
   set(6, 0.2F);
-  set(7, 0.8F); // 步兵
+  set(7, 0.9F); // 蓝步兵
   // 四角（画布坐标）：(320,240)(360,240)(360,260)(320,260)，减去 pad(20,10)
   set(8, 320.0F);
   set(9, 240.0F);
@@ -99,7 +100,7 @@ TEST(SingleDetectorDecode, HonoursPaddingAndChannelLast) {
   set(19, 1.0F);
   const auto armors = fe::detail::decode_pose_output(
       data.data(), 20, count, false,
-      /*scale=*/1.0, /*pad_x=*/20, /*pad_y=*/10, 0.25F, 0.5F);
+      /*scale=*/1.0, /*pad_x=*/20, /*pad_y=*/10, 0.25F, 0.5F, 0.15F, true);
   ASSERT_EQ(armors.size(), 1U);
   EXPECT_EQ(armors[0].id, 1);
   EXPECT_EQ(armors[0].color, fe::ArmorColor::Blue);
@@ -148,12 +149,27 @@ TEST(SingleDetectorDecode, AmbiguousColorIsUnknown) {
   set_row(data, count, 1, 0, 125.0F);
   set_row(data, count, 2, 0, 100.0F);
   set_row(data, count, 3, 0, 50.0F);
-  set_row(data, count, 4, 0, 0.50F); // red
-  set_row(data, count, 5, 0, 0.45F); // blue：差 0.05 < 0.15 → Unknown
-  set_row(data, count, 6, 0, 0.80F);
+  set_row(data, count, 4, 0, 0.50F); // red_sentry
+  set_row(data, count, 5, 0, 0.05F);
+  set_row(data, count, 6, 0, 0.45F); // blue_sentry：差 0.05 < 0.15
   set_row(data, count, 7, 0, 0.20F);
   const auto armors = fe::detail::decode_pose_output(
-      data.data(), 20, count, true, 0.5, 0, 0, 0.30F, 0.5F, 0.15F);
+      data.data(), 20, count, true, 0.5, 0, 0, 0.30F, 0.5F, 0.15F, true);
   ASSERT_EQ(armors.size(), 1U);
   EXPECT_EQ(armors[0].color, fe::ArmorColor::Unknown);
+}
+
+TEST(SingleDetectorDecode, HighScoreColorRemainsUnknownByDefault) {
+  auto data = make_channel_first(1);
+  set_row(data, 1, 0, 0, 150.0F);
+  set_row(data, 1, 1, 0, 125.0F);
+  set_row(data, 1, 2, 0, 100.0F);
+  set_row(data, 1, 3, 0, 50.0F);
+  set_row(data, 1, 4, 0, 0.95F);
+  const auto armors = fe::detail::decode_pose_output(data.data(), 20, 1, true,
+                                                     1.0, 0, 0, 0.30F, 0.5F);
+  ASSERT_EQ(armors.size(), 1U);
+  EXPECT_EQ(armors[0].color, fe::ArmorColor::Unknown);
+  EXPECT_EQ(armors[0].id, 0);
+  EXPECT_NEAR(armors[0].confidence, 0.95F, 1e-5F);
 }

@@ -32,21 +32,22 @@ src/
 
 视觉前端：装甲板、机械臂目标等业务的识别与 PnP 几何。装甲板检测已实现，机械臂当前仅建立观测接口。
 
-对外输出逐帧 `Observation`（相机系位置、板法向、板号、置信度）；多源融合、跟踪与 `WorldSnapshot` 生成归 `diesel_vision_backend`。
-装甲板观测同时保留检测得到的颜色、大小板类型和原图四角，供下游目标语义映射；`armor_id` 是前端类别，不是跟踪器内部的局部板号。没有有效 PnP 时，像素与外观字段仍可用于后续几何求解。
+对外输出逐帧 `Observation`（相机系位置、板法向、置信度）；多源融合、跟踪与 `WorldSnapshot` 生成归 `diesel_vision_backend`。
+单模型四类输出提供兵种候选 `target_type`，不提供稳定局部板号，因此 `armor_id=-1`；后端按几何关联。颜色未经独立验收时为 `Unknown`。
 位置与法向均在相机坐标系输出；PnP 的相机系旋转先求法向，云台外参只用于独立的云台系结果，不能混用。
 
 ---
 
 ## 快速开始
 
-> 已搭建双模型装甲板检测、PnP 解算与逐板处理调用链，并完成本地构建及单元测试；真实相机标定和实机闭环仍待验证。
+> 当前正式入口为单模型装甲板检测、PnP、后端跟踪和干跑角度输出；双模型保留历史对照。
 
-双模型入口对同帧图像只预处理一次，并行运行颜色/角点和图案两个独立 ONNX Runtime Session；仍保持同帧配对。当前仅使用现有 CPU 推理后端，性能需按部署设备复测。
+当前单模型 ONNX 输出 `[1,20,N]`：框 4 行、联合四类（红哨兵、红步兵、蓝哨兵、蓝步兵）4 行、角点 12 行。候选检出 conf 暂用 0.30；这不是敌我确认门槛。Jetson 原生 TensorRT 部署性能在个人测试仓单独测量。
+当前模型颜色默认输出 `Unknown`，`auto_aim --arm` 会拒绝启动；无 MCU 干跑仍可验证检测、PnP、跟踪与角度输出。
 
 当前 Pose 训练标签契约为 **0=红、1=蓝**（图案模型类别另行定义）。2026-11-08 已纠正本地训练配置、当前 `best.pt`/`best.onnx` 的类别名称和 `DualDetector` 的数字→颜色映射；换用其他 Pose 权重前必须核对该权重自身的标签数字约定，不能仅凭显示名称推断。
 
-正式图像入口 `process_armor_frame(DualDetector&, Solver&, ArmorSize, image)` 只接受双模型：颜色/外轮廓四角与图案唯一配对后，用外轮廓四角直接做 PnP。旧 `[1,26,N]` 单模型前端已移除；`sp_lightbar_geometry` 仅是历史仿真适配工具，真实链路不使用灯条端点。独立的海康 MVS 相机调试工具只采图、检测并可选显示相机系 PnP，不接串口、Tracker、云台控制或开火；实机外参与时间对齐尚未验证。
+正式装甲板入口使用 `SingleDetector` 和 `Solver`；`DualDetector` 为历史对照。`sp_lightbar_geometry` 仅是历史仿真适配工具，真实链路不使用灯条端点。海康相机调试工具只采图、检测并可选显示相机系 PnP；实机外参与时间对齐仍需验收。
 
 ## 多目标检测抽象
 
@@ -59,14 +60,13 @@ src/
 ```
 enabled = armor
 armor.pose_model = /path/pose.onnx
-armor.pattern_model = /path/pattern.onnx
 ```
 
 **新增一类目标只需要三处改动**：一个继承 `Detector` 的实现文件、一行 `DIESEL_REGISTER_DETECTOR("名字", 类别, 工厂)`、
 一段 `enabled` + `<名字>.*` 配置。核心流水线、`DetectorRegistry` 与后端消费代码都不改；
 `test/test_detector_registry.cpp` 用假检测器把这条契约钉成回归测试（未注册名、重复注册、重复键、非法数字都直接报错，不静默降级）。
 
-装甲板是首个实现 `ArmorDetector`：内部仍是 `DualDetector` 双模型 + `PnP`，无标定时只输出像素四角并显式置 `normal_valid=false`，
+装甲板是首个实现 `ArmorDetector`：内部使用 `SingleDetector` + `PnP`，无标定时只输出像素四角并显式置 `normal_valid=false`，
 不会伪造位置。
 
 ### 实车相机只读调试

@@ -75,6 +75,9 @@ int main(int argc, char **argv) {
 
   std::vector<std::string> files;
   cv::glob(image_dir + "/*.jpg", files, false);
+  std::vector<std::string> png_files;
+  cv::glob(image_dir + "/*.png", png_files, false);
+  files.insert(files.end(), png_files.begin(), png_files.end());
   std::sort(files.begin(), files.end());
   if (static_cast<int>(files.size()) > max_frames)
     files.resize(max_frames);
@@ -91,7 +94,6 @@ int main(int argc, char **argv) {
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
             .count();
     std::vector<be::Observation> obs;
-    int plate_index = 0;
     for (const auto &armor : result.armors) {
       if (armor.detection.id < 0 || !armor.pose.success)
         continue;
@@ -105,9 +107,8 @@ int main(int argc, char **argv) {
       // 板面法向朝向相机：取板坐标系 -z（PnP 的 +z 指向板内）。
       const auto n = armor.pose.R_armor2camera * cv::Vec3d(0.0, 0.0, -1.0);
       o.normal_camera = Eigen::Vector3d(n[0], n[1], n[2]);
-      // 板号未知：前端只给兵种。类别走 target_type；板号按本帧顺序临时编号，
-      // 只为避免融合层把不同目标并成一块板。
-      o.armor_id = plate_index++ % 3;
+      // 板号未知：前端只给兵种，后端 Tracker 按几何关联。
+      o.armor_id = -1; // Tracker 按几何关联，不按检测顺序伪造板号
       o.target_type = armor.detection.id;
       o.armor_color = armor.detection.color == fe::ArmorColor::Red
                           ? be::ArmorColor::Red
@@ -128,9 +129,13 @@ int main(int argc, char **argv) {
     if (out.valid)
       ++valid;
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    std::printf("%s dets=%zu valid=%d reason=%s yaw=%.4f pitch=%.4f\n",
-                path.c_str(), obs.size(), out.valid ? 1 : 0, out.reason.c_str(),
-                out.angles.yaw_rad, out.angles.pitch_rad);
+    std::printf("%s dets=%zu fused=%d world=%d track=%d valid=%d reason=%s "
+                "yaw=%.4f pitch=%.4f\n",
+                path.c_str(), obs.size(), out.fused_count,
+                out.world_observation_count,
+                out.tracked ? static_cast<int>(out.tracked->state) : -1,
+                out.valid ? 1 : 0, out.reason.c_str(), out.angles.yaw_rad,
+                out.angles.pitch_rad);
   }
   std::printf("SUMMARY frames=%d detections=%d valid=%d (%.1f%%)\n", frames,
               det_total, valid, frames ? 100.0 * valid / frames : 0.0);

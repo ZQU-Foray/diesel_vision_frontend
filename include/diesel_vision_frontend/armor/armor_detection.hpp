@@ -15,7 +15,7 @@ struct ArmorDetection {
   int id = -1; ///< 目标类别：-1 无目标，0 哨兵，1 步兵，2 重装（预留）
   ArmorType type = ArmorType::Small;
   double confidence = 0.0;
-  ArmorColor color = ArmorColor::Blue;
+  ArmorColor color = ArmorColor::Unknown;
 };
 
 } // namespace diesel_vision_frontend

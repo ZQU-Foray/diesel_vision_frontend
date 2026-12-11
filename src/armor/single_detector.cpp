@@ -90,33 +90,34 @@ namespace detail {
 std::vector<ArmorDetection>
 decode_pose_output(const float *data, int rows, int count, bool channel_first,
                    double scale, int pad_x, int pad_y, float conf_thres,
-                   float iou_thres, float color_margin) {
+                   float iou_thres, float color_margin, bool confirm_color) {
   auto at = [&](int channel, int index) {
     return channel_first ? data[channel * count + index]
                          : data[index * rows + channel];
   };
   std::vector<Candidate> candidates;
   for (int i = 0; i < count; ++i) {
-    const float red = at(4, i);
-    const float blue = at(5, i);
-    const float sentry = at(6, i);
-    const float infantry = at(7, i);
-    const float color_score = std::max(red, blue);
-    const float kind_score = std::max(sentry, infantry);
-    const float score = std::min(color_score, kind_score);
+    const std::array<float, 4> scores{at(4, i), at(5, i), at(6, i), at(7, i)};
     // 先判有限性再比阈值：NaN 与任何数比较都为 false，若先比阈值会把 NaN
     // 误归入“低于阈值”而非“非法”（issue #7 P1.1）。非法分数显式拒绝。
-    if (!std::isfinite(score))
+    if (!std::all_of(scores.begin(), scores.end(),
+                     [](float value) { return std::isfinite(value); }))
       continue;
+    const int cls = static_cast<int>(std::distance(
+        scores.begin(), std::max_element(scores.begin(), scores.end())));
+    const float score = scores[cls];
     if (score < conf_thres)
       continue;
     Candidate candidate;
     candidate.score = score;
-    // 红蓝差距过小→颜色不可靠→Unknown，不据此确认敌我（颜色未验收）。
-    candidate.color = (std::abs(red - blue) < color_margin)
-                          ? ArmorColor::Unknown
-                          : (red >= blue ? ArmorColor::Red : ArmorColor::Blue);
-    candidate.kind = sentry >= infantry ? 0 : 1;
+    // 当前模型的高分颜色仍会错；只有独立验收后显式打开颜色确认。
+    const float red_score = std::max(scores[0], scores[1]);
+    const float blue_score = std::max(scores[2], scores[3]);
+    candidate.color =
+        !confirm_color || std::abs(red_score - blue_score) < color_margin
+            ? ArmorColor::Unknown
+            : (cls < 2 ? ArmorColor::Red : ArmorColor::Blue);
+    candidate.kind = cls % 2;
     const float cx = static_cast<float>((at(0, i) - pad_x) / scale);
     const float cy = static_cast<float>((at(1, i) - pad_y) / scale);
     const float w = static_cast<float>(at(2, i) / scale);
@@ -155,7 +156,8 @@ public:
                  make_options(options.intra_op_threads)),
         input_w_(options.input_w), input_h_(options.input_h),
         conf_(options.conf_thres), iou_(options.iou_thres),
-        color_margin_(options.color_margin) {
+        color_margin_(options.color_margin),
+        confirm_color_(options.confirm_color) {
     Ort::AllocatorWithDefaultOptions allocator;
     const auto name = session_.GetInputNameAllocated(0, allocator);
     input_name_ = name.get();
@@ -193,7 +195,7 @@ public:
     const int rows = static_cast<int>(channel_first ? dims[1] : dims[2]);
     const int count = static_cast<int>(channel_first ? dims[2] : dims[1]);
     // 模型契约检查：本前端按 20 行（4框+4类别+12关键点）解码；换权重输出布局
-    // 不符时显式报错，避免静默错解（如把解耦颜色/兵种当成联合类别）。
+    // 形状检查；类别语义另按已验收权重的联合四类契约解码。
     if (rows != 20)
       throw std::runtime_error(
           "single detector model contract: expected 20 output rows "
@@ -201,7 +203,7 @@ public:
           std::to_string(rows));
     frame.armors = detail::decode_pose_output(
         outputs[0].GetTensorData<float>(), rows, count, channel_first, scale,
-        pad_x, pad_y, conf_, iou_, color_margin_);
+        pad_x, pad_y, conf_, iou_, color_margin_, confirm_color_);
     frame.postprocess_ms = elapsed_ms(post);
     frame.pose_candidates = frame.armors.size();
     frame.pattern_candidates = 0;
@@ -226,6 +228,7 @@ private:
   float conf_;
   float iou_;
   float color_margin_;
+  bool confirm_color_;
 };
 
 SingleDetector::SingleDetector(const SingleDetectorOptions &options)

@@ -91,6 +91,11 @@ int main(int argc, char **argv) {
   det_options.model = model_path;
   det_options.input_w = profile.model_input_w > 0 ? profile.model_input_w : 640;
   det_options.input_h = profile.model_input_h > 0 ? profile.model_input_h : 480;
+  if (arm && !det_options.confirm_color) {
+    std::cerr
+        << "[auto_aim] 当前模型颜色未验收，禁止 arm；请先完成敌我确认验收\n";
+    return 2;
+  }
   fe::SingleDetector detector(det_options);
   const fe::ArmorSize size{static_cast<float>(profile.armor_width_m),
                            static_cast<float>(profile.armor_height_m)};
@@ -167,7 +172,6 @@ int main(int argc, char **argv) {
     const auto detected = detector.detect(img);
     const auto solved = fe::process_armor_solver(detected.armors, solver, size);
     std::vector<be::Observation> obs;
-    int plate_index = 0;
     for (const auto &armor : solved.armors) {
       if (armor.detection.id < 0 || !armor.pose.success)
         continue;
@@ -180,7 +184,7 @@ int main(int argc, char **argv) {
                                      armor.pose.tvec_in_camera[2]);
       const auto n = armor.pose.R_armor2camera * cv::Vec3d(0.0, 0.0, -1.0);
       o.normal_camera = Eigen::Vector3d(n[0], n[1], n[2]);
-      o.armor_id = plate_index++ % 3;
+      o.armor_id = -1; // Tracker 按几何关联，不按检测顺序伪造板号
       o.target_type = armor.detection.id;
       o.armor_color = armor.detection.color == fe::ArmorColor::Red
                           ? be::ArmorColor::Red
