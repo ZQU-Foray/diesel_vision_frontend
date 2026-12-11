@@ -97,27 +97,29 @@ decode_pose_output(const float *data, int rows, int count, bool channel_first,
   };
   std::vector<Candidate> candidates;
   for (int i = 0; i < count; ++i) {
-    const std::array<float, 4> scores{at(4, i), at(5, i), at(6, i), at(7, i)};
-    // 先判有限性再比阈值：NaN 与任何数比较都为 false，若先比阈值会把 NaN
-    // 误归入“低于阈值”而非“非法”（issue #7 P1.1）。非法分数显式拒绝。
-    if (!std::all_of(scores.begin(), scores.end(),
-                     [](float value) { return std::isfinite(value); }))
+    // 解耦头（实测确认，非联合四类）：ch4=红 ch5=蓝 为颜色分支，ch6=哨兵
+    // ch7=步兵 为兵种分支。 每帧一个颜色通道 + 一个兵种通道同时高；联合 argmax
+    // 会把红步兵误判成哨兵。
+    const float red = at(4, i);
+    const float blue = at(5, i);
+    const float sentry = at(6, i);
+    const float infantry = at(7, i);
+    // 先判有限性再比阈值（issue #7 P1.1）：NaN 显式拒绝。
+    if (!std::isfinite(red) || !std::isfinite(blue) || !std::isfinite(sentry) ||
+        !std::isfinite(infantry))
       continue;
-    const int cls = static_cast<int>(std::distance(
-        scores.begin(), std::max_element(scores.begin(), scores.end())));
-    const float score = scores[cls];
+    const float color_score = std::max(red, blue);
+    const float kind_score = std::max(sentry, infantry);
+    const float score = std::min(color_score, kind_score);
     if (score < conf_thres)
       continue;
     Candidate candidate;
     candidate.score = score;
-    // 当前模型的高分颜色仍会错；只有独立验收后显式打开颜色确认。
-    const float red_score = std::max(scores[0], scores[1]);
-    const float blue_score = std::max(scores[2], scores[3]);
-    candidate.color =
-        !confirm_color || std::abs(red_score - blue_score) < color_margin
-            ? ArmorColor::Unknown
-            : (cls < 2 ? ArmorColor::Red : ArmorColor::Blue);
-    candidate.kind = cls % 2;
+    // 当前模型高分颜色仍会错；只有独立验收后显式打开颜色确认（confirm_color）。
+    candidate.color = !confirm_color || std::abs(red - blue) < color_margin
+                          ? ArmorColor::Unknown
+                          : (red >= blue ? ArmorColor::Red : ArmorColor::Blue);
+    candidate.kind = sentry >= infantry ? 0 : 1;
     const float cx = static_cast<float>((at(0, i) - pad_x) / scale);
     const float cy = static_cast<float>((at(1, i) - pad_y) / scale);
     const float w = static_cast<float>(at(2, i) / scale);

@@ -13,7 +13,7 @@ namespace diesel_vision_frontend {
 
 /// 单模型前端：一个 ONNX 同时给出框、四角、颜色与兵种。
 /// 输出契约（与训练导出一致）：[1, 20, N] =
-///   box(4) + 四个联合类别(red_sentry, red_infantry, blue_sentry,
+///   box(4) + 解耦颜色(ch4红/ch5蓝) + 兵种(ch6哨兵/ch7步兵),
 ///   blue_infantry)
 ///   + 4x(x, y, vis)。
 /// 角点顺序沿用 ArmorDetection：左上、右上、右下、左下。
@@ -32,7 +32,7 @@ namespace detail {
 
 /// 纯解码：把 [rows, count] 的原始输出（可 channel-first 或 channel-last）转成
 /// ArmorDetection。scale/pad 用于把输入画布坐标还原到原图；不依赖 ONNX，
-/// 便于单测覆盖四类联合解码、四角顺序与 NMS。
+/// 便于单测覆盖解耦颜色/兵种解码、四角顺序与 NMS。
 std::vector<ArmorDetection>
 decode_pose_output(const float *data, int rows, int count, bool channel_first,
                    double scale, int pad_x, int pad_y, float conf_thres,
