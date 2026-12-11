@@ -18,15 +18,15 @@ namespace diesel_vision_frontend {
 /// 而不是看数值。
 struct Observation {
   TargetClass target_class = TargetClass::Unknown;
-  std::array<cv::Point2f, 4> corners{}; ///< 像素坐标，左上/右上/右下/左下
-  cv::Vec3d xyz_camera{0.0, 0.0, 0.0}; ///< 目标中心，米
+  std::array<cv::Point2f, 4> corners{};   ///< 像素坐标，左上/右上/右下/左下
+  cv::Vec3d xyz_camera{0.0, 0.0, 0.0};    ///< 目标中心，米
   cv::Vec3d normal_camera{0.0, 0.0, 0.0}; ///< 目标法向（单位向量），无效时全 0
   bool normal_valid = false;
   double yaw = 0.0; ///< 目标朝向（rad，相机系）；不做朝向估计时为 0
   double confidence = 0.0;
-  std::uint64_t stamp_ns = 0; ///< 该帧采样时刻；0 表示调用方尚未打时间戳
-  std::uint8_t source = 0; ///< 0=自身相机；1=队友共享（预留）
-  int armor_id = -1;       ///< 装甲板语义编号；非装甲板目标为 -1
+  std::uint64_t stamp_ns = 0;      ///< 该帧采样时刻；0 表示调用方尚未打时间戳
+  std::uint8_t source = 0;         ///< 0=自身相机；1=队友共享（预留）
+  int armor_id = -1;               ///< 装甲板语义编号；非装甲板目标为 -1
   double reprojection_error = 0.0; ///< 像素；无 PnP 时为 0
 };
 

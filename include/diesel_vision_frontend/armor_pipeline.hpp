@@ -11,7 +11,7 @@ struct ArmorObservation {
 };
 // 每一帧结果
 struct VisionFrameResult {
-  std::vector<ArmorObservation> armors; // 仅 PnP 成功的装甲板，供下游使用
+  std::vector<ArmorObservation> armors;   // 仅 PnP 成功的装甲板，供下游使用
   std::vector<ArmorDetection> detections; // 全部检测结果，保留原始顺序供连调
   std::vector<PnPResult>
       pnp_by_detection; // 与 detections 同下标；失败时 success=false

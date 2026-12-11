@@ -22,15 +22,22 @@ jobs:
   cxx:
     uses: ZQU-Foray/.github/.github/workflows/ci-cxx.yml@main
     with:
-      lint-c-install-shell: true
+      lint-c-setup-python: true
+      cxx-python-version: '3.12'
+      lint-c-install-name: 'Install clang-format'
       lint-c-install-run: |
-        pip install --break-system-packages clang-format==18.1.8
-        CF="$(python3 -c 'import clang_format,pathlib;print(pathlib.Path(clang_format.__file__).parent/"data"/"bin"/"clang-format")')"
-        echo "CLANG_FORMAT=$CF" >> "$GITHUB_ENV"
+        python -m pip install --disable-pip-version-check "clang-format==23.1.5"
+        echo "--- 实际使用的 clang-format ---"
+        command -v clang-format
+        clang-format --version
+        case "$(clang-format --version)" in
+          *"clang-format version 23.1.5"*) ;;
+          *) echo "::error::clang-format 版本不是 23.1.5，格式判定不可信"; exit 1 ;;
+        esac
       lint-c-format-run: |
         find . \( -name '*.c' -o -name '*.h' -o -name '*.cpp' -o -name '*.hpp' \) \
           -not -path './.git/*' -print0 | \
-          xargs -0 -r "$CLANG_FORMAT" --dry-run --Werror
+          xargs -0 -r clang-format --dry-run --Werror
 
   ros2:
     uses: ZQU-Foray/.github/.github/workflows/ci-ros2.yml@main
