@@ -21,17 +21,6 @@ jobs:
 
   cxx:
     uses: ZQU-Foray/.github/.github/workflows/ci-cxx.yml@main
-    with:
-      lint-c-install-shell: true
-      lint-c-install-run: |
-        pip install --break-system-packages clang-format==18.1.8
-        CF="$(python3 -c 'import clang_format,pathlib;print(pathlib.Path(clang_format.__file__).parent/"data"/"bin"/"clang-format")')"
-        echo "CLANG_FORMAT=$CF" >> "$GITHUB_ENV"
-      lint-c-format-run: |
-        find . \( -name '*.c' -o -name '*.h' -o -name '*.cpp' -o -name '*.hpp' \) \
-          -not -path './.git/*' -print0 | \
-          xargs -0 -r "$CLANG_FORMAT" --dry-run --Werror
-
   ros2:
     uses: ZQU-Foray/.github/.github/workflows/ci-ros2.yml@main
     with:
