@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <iostream>
 #include <stdexcept>
 #include <vector>
 
@@ -28,6 +29,11 @@ struct Candidate {
   ArmorColor color = ArmorColor::Blue;
   std::array<cv::Point2f, 4> corners{};
 };
+
+/// 角点可见度阈值：沿用旧双模型链路的既有口径——dual_detector.cpp 里
+/// 「任一 vis < 0.5 就整块丢弃」；侧板/出画面/被遮挡时角点会被盖住，硬送
+/// PnP 会把位姿带偏。当前不做遮挡降级策略，先按不可信整体拒绝。
+constexpr float kMinKeypointVisibility = 0.5F;
 
 float overlap(const cv::Rect2f &a, const cv::Rect2f &b) {
   const float area = (a & b).area();
@@ -51,19 +57,15 @@ std::vector<Candidate> suppress(std::vector<Candidate> candidates, float iou) {
   return kept;
 }
 
-/// 居中 letterbox：等比缩放到画布内，空白填 114，再转 RGB、归一化。
-std::vector<float> prepare(const cv::Mat &bgr, int canvas_w, int canvas_h,
-                           double &scale, int &pad_x, int &pad_y) {
-  scale = std::min(static_cast<double>(canvas_w) / bgr.cols,
-                   static_cast<double>(canvas_h) / bgr.rows);
-  const int content_w = static_cast<int>(std::lround(bgr.cols * scale));
-  const int content_h = static_cast<int>(std::lround(bgr.rows * scale));
-  pad_x = (canvas_w - content_w) / 2;
-  pad_y = (canvas_h - content_h) / 2;
+/// 居中 letterbox：按已经校验过的几何等比缩放到画布内，空白填 114，再转
+/// RGB、归一化。调用方必须先过 detail::plan_letterbox 并检查 fit.ok。
+std::vector<float> prepare(const cv::Mat &bgr, const detail::LetterboxFit &fit,
+                           int canvas_w, int canvas_h) {
   cv::Mat resized;
-  cv::resize(bgr, resized, cv::Size(content_w, content_h));
+  cv::resize(bgr, resized, cv::Size(fit.content_w, fit.content_h));
   cv::Mat canvas(canvas_h, canvas_w, CV_8UC3, cv::Scalar(114, 114, 114));
-  resized.copyTo(canvas(cv::Rect(pad_x, pad_y, content_w, content_h)));
+  resized.copyTo(
+      canvas(cv::Rect(fit.pad_x, fit.pad_y, fit.content_w, fit.content_h)));
   cv::Mat rgb;
   cv::cvtColor(canvas, rgb, cv::COLOR_BGR2RGB);
   std::vector<float> tensor(static_cast<std::size_t>(3) * canvas_w * canvas_h);
@@ -86,6 +88,29 @@ std::vector<float> prepare(const cv::Mat &bgr, int canvas_w, int canvas_h,
 } // namespace
 
 namespace detail {
+
+LetterboxFit plan_letterbox(int frame_w, int frame_h, int canvas_w,
+                            int canvas_h) {
+  LetterboxFit fit;
+  // 退化输入直接拒绝：0 宽/0 高既不能做除数，也只会算出 inf/NaN。
+  if (frame_w <= 0 || frame_h <= 0 || canvas_w <= 0 || canvas_h <= 0)
+    return fit;
+  fit.scale = std::min(static_cast<double>(canvas_w) / frame_w,
+                       static_cast<double>(canvas_h) / frame_h);
+  if (!std::isfinite(fit.scale) || !(fit.scale > 0.0))
+    return fit;
+  // lround 的舍入可能让内容尺寸比画布多 1 像素，夹回去以免 copyTo 越界。
+  fit.content_w =
+      std::min(static_cast<int>(std::lround(frame_w * fit.scale)), canvas_w);
+  fit.content_h =
+      std::min(static_cast<int>(std::lround(frame_h * fit.scale)), canvas_h);
+  if (fit.content_w <= 0 || fit.content_h <= 0)
+    return fit;
+  fit.pad_x = (canvas_w - fit.content_w) / 2;
+  fit.pad_y = (canvas_h - fit.content_h) / 2;
+  fit.ok = true;
+  return fit;
+}
 
 std::vector<ArmorDetection>
 decode_pose_output(const float *data, int rows, int count, bool channel_first,
@@ -128,11 +153,25 @@ decode_pose_output(const float *data, int rows, int count, bool channel_first,
     if (!std::isfinite(cx) || !std::isfinite(cy) || !(w > 0.0F) || !(h > 0.0F))
       continue;
     candidate.box = cv::Rect2f(cx - w / 2.0F, cy - h / 2.0F, w, h);
+    // 每个关键点三通道 (x, y, vis)：
+    //   * x/y 逐个查有限性——NaN/Inf 坐标一旦进 Observation.corners，下游 PnP
+    //     与跟踪都会拿到脏数据，按非法候选整体拒绝，不 clamp、不置 0；
+    //   * vis 是训练侧给的可见度，之前整条被忽略，遮挡角点照样送 PnP；现在
+    //     任一 vis < kMinKeypointVisibility 即丢候选（vis 非有限同样丢）。
+    bool corners_usable = true;
     for (int k = 0; k < 4; ++k) {
-      candidate.corners[k] =
-          cv::Point2f(static_cast<float>((at(8 + 3 * k, i) - pad_x) / scale),
-                      static_cast<float>((at(9 + 3 * k, i) - pad_y) / scale));
+      const float x = static_cast<float>((at(8 + 3 * k, i) - pad_x) / scale);
+      const float y = static_cast<float>((at(9 + 3 * k, i) - pad_y) / scale);
+      const float vis = at(10 + 3 * k, i);
+      if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(vis) ||
+          vis < kMinKeypointVisibility) {
+        corners_usable = false;
+        break;
+      }
+      candidate.corners[k] = cv::Point2f(x, y);
     }
+    if (!corners_usable)
+      continue;
     candidates.push_back(candidate);
   }
   std::vector<ArmorDetection> armors;
@@ -173,12 +212,31 @@ public:
 
   Frame run(const cv::Mat &bgr) {
     Frame frame;
-    double scale = 1.0;
-    int pad_x = 0;
-    int pad_y = 0;
+    // 空帧不是可推理输入：不除零、不 lround(inf)，直接返回空 Frame。
+    if (bgr.empty() || bgr.cols <= 0 || bgr.rows <= 0) {
+      if (!warned_empty_frame_) {
+        warned_empty_frame_ = true;
+        std::cerr << "[single_detector][WARN] 收到空帧（cols=" << bgr.cols
+                  << " rows=" << bgr.rows << "），跳过推理，返回空 Frame\n";
+      }
+      return frame;
+    }
+    const detail::LetterboxFit fit =
+        detail::plan_letterbox(bgr.cols, bgr.rows, input_w_, input_h_);
+    if (!fit.ok) {
+      if (!warned_empty_frame_) {
+        warned_empty_frame_ = true;
+        std::cerr << "[single_detector][WARN] 帧 " << bgr.cols << "x"
+                  << bgr.rows << " 与画布 " << input_w_ << "x" << input_h_
+                  << " 无法构成合法 letterbox，跳过推理，返回空 Frame\n";
+      }
+      return frame;
+    }
+    const double scale = fit.scale;
+    const int pad_x = fit.pad_x;
+    const int pad_y = fit.pad_y;
     const auto begin = Clock::now();
-    std::vector<float> tensor =
-        prepare(bgr, input_w_, input_h_, scale, pad_x, pad_y);
+    std::vector<float> tensor = prepare(bgr, fit, input_w_, input_h_);
     const std::array<int64_t, 4> shape{1, 3, input_h_, input_w_};
     Ort::MemoryInfo info =
         Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
@@ -231,6 +289,7 @@ private:
   float iou_;
   float color_margin_;
   bool confirm_color_;
+  bool warned_empty_frame_ = false;
 };
 
 SingleDetector::SingleDetector(const SingleDetectorOptions &options)

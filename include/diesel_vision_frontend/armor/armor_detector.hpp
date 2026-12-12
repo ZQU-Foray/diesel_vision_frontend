@@ -15,6 +15,33 @@
 
 namespace diesel_vision_frontend {
 
+namespace detail {
+
+/// 内参随实际帧尺寸缩放的纯结果：不碰 ONNX、不建 Solver，便于单测钉住口径。
+struct IntrinsicsFit {
+  cv::Mat camera_matrix;         ///< 3x3 CV_64F；valid=false 时为空
+  double scale_x = 1.0;          ///< frame_w / calib_w
+  double scale_y = 1.0;          ///< frame_h / calib_h
+  bool scaled = false;           ///< true = 帧尺寸与标定分辨率不同，已缩放
+  bool valid = false;            ///< true = camera_matrix 可用于建 Solver
+  bool resolution_known = false; ///< 标定分辨率是否已知（>0）
+};
+
+/// 纯函数：把标定内参 K 缩放到实际帧尺寸。
+///   * 标定分辨率已知（calib_w/calib_h > 0）：sx=frame_w/calib_w、
+///     sy=frame_h/calib_h，fx*=sx、fy*=sy、cx*=sx、cy*=sy；尺寸一致时原样
+///     返回（scaled=false，零开销路径）。
+///   * 标定分辨率未知（任一 <= 0）：无法核对帧与标定是否一致，本函数不猜
+///     比例，返回 valid=true / scaled=false / resolution_known=false，由调用
+///     方决定警告或禁用 PnP。
+///   * K 非法（非 3x3 CV_64F、fx/fy/cx/cy 非有限或 fx/fy <= 0）或帧尺寸非法：
+///     valid=false。
+/// 畸变系数不缩放：它定义在归一化平面，与像素分辨率无关。
+IntrinsicsFit fit_camera_matrix(const cv::Mat &camera_matrix, int calib_w,
+                                int calib_h, int frame_w, int frame_h);
+
+} // namespace detail
+
 /// 装甲板检测器的装配参数。
 ///
 /// 两套装配入口，语义不同：
@@ -84,9 +111,23 @@ public:
   const ArmorDetectorOptions &options() const { return options_; }
 
 private:
+  /// 取本帧要用的解算器（P4：内参必须按实际帧尺寸缩放，否则降采样会算错距离）：
+  ///   * 帧尺寸 == 标定分辨率 → 构造期 solver_，零开销、不重建；
+  ///   * 帧尺寸 != 标定分辨率 → 按 sx/sy 缩放 fx/fy/cx/cy 建 Solver，并按
+  ///     (cols, rows) 缓存，尺寸变了才重建；
+  ///   * 标定分辨率未知：有兵种档案 → 档案不自洽，禁用 PnP 并 WARN 一次；
+  ///     无档案（老路径不声明分辨率）→ WARN 一次并沿用原内参，不瞎算比例。
+  /// 返回 nullptr 表示本帧不做 PnP。
+  const Solver *solver_for_frame(int cols, int rows);
+
   ArmorDetectorOptions options_;
   std::unique_ptr<SingleDetector> single_;
   std::optional<Solver> solver_;
+  std::optional<Solver> frame_solver_; ///< 按实际帧尺寸缩放后的缓存
+  int frame_solver_cols_ = -1;
+  int frame_solver_rows_ = -1;
+  bool warned_unknown_resolution_ = false;
+  bool warned_pnp_unavailable_ = false;
   SingleDetector::Frame last_frame_;
 };
 

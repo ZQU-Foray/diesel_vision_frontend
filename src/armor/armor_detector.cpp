@@ -107,6 +107,57 @@ void load_legacy_calibration(const DetectorConfig &config,
 
 } // namespace
 
+namespace detail {
+
+IntrinsicsFit fit_camera_matrix(const cv::Mat &camera_matrix, int calib_w,
+                                int calib_h, int frame_w, int frame_h) {
+  IntrinsicsFit fit;
+  if (camera_matrix.rows != 3 || camera_matrix.cols != 3 ||
+      camera_matrix.type() != CV_64F)
+    return fit;
+  const double fx = camera_matrix.at<double>(0, 0);
+  const double fy = camera_matrix.at<double>(1, 1);
+  const double cx = camera_matrix.at<double>(0, 2);
+  const double cy = camera_matrix.at<double>(1, 2);
+  if (!std::isfinite(fx) || !std::isfinite(fy) || !std::isfinite(cx) ||
+      !std::isfinite(cy) || !(fx > 0.0) || !(fy > 0.0))
+    return fit;
+  if (frame_w <= 0 || frame_h <= 0)
+    return fit;
+  if (calib_w <= 0 || calib_h <= 0) {
+    // 标定分辨率未知：不能判断帧是否与标定一致，也不许猜比例。
+    fit.camera_matrix = camera_matrix.clone();
+    fit.valid = true;
+    fit.resolution_known = false;
+    return fit;
+  }
+  fit.resolution_known = true;
+  fit.scale_x = static_cast<double>(frame_w) / calib_w;
+  fit.scale_y = static_cast<double>(frame_h) / calib_h;
+  if (frame_w == calib_w && frame_h == calib_h) {
+    // 尺寸一致：原样使用标定内参（老行为，零开销）。
+    fit.camera_matrix = camera_matrix.clone();
+    fit.valid = true;
+    return fit;
+  }
+  cv::Mat scaled = cv::Mat::eye(3, 3, CV_64F);
+  scaled.at<double>(0, 0) = fx * fit.scale_x;
+  scaled.at<double>(1, 1) = fy * fit.scale_y;
+  scaled.at<double>(0, 2) = cx * fit.scale_x;
+  scaled.at<double>(1, 2) = cy * fit.scale_y;
+  if (!std::isfinite(scaled.at<double>(0, 0)) ||
+      !std::isfinite(scaled.at<double>(1, 1)) ||
+      !std::isfinite(scaled.at<double>(0, 2)) ||
+      !std::isfinite(scaled.at<double>(1, 2)))
+    return fit; // 比例离谱：宁可不做 PnP，也不拿脏内参解算
+  fit.camera_matrix = scaled;
+  fit.scaled = true;
+  fit.valid = true;
+  return fit;
+}
+
+} // namespace detail
+
 LetterboxGeometry ArmorDetectorOptions::resolved_pose_geometry() const {
   return pose_geometry.has_value() ? *pose_geometry
                                    : legacy_letterbox(pose_side);
@@ -233,9 +284,66 @@ ArmorDetector::ArmorDetector(ArmorDetectorOptions options)
 ArmorDetector::ArmorDetector(const DetectorConfig &config)
     : ArmorDetector(ArmorDetectorOptions::from_config(config)) {}
 
+const Solver *ArmorDetector::solver_for_frame(int cols, int rows) {
+  if (options_.pnp_disabled || !options_.camera_matrix.has_value() ||
+      !options_.distortion.has_value())
+    return nullptr;
+  if (cols <= 0 || rows <= 0)
+    return nullptr; // 空帧：SingleDetector 已直接返回空 Frame
+  const detail::IntrinsicsFit fit = detail::fit_camera_matrix(
+      options_.camera_matrix.value(), options_.camera_width,
+      options_.camera_height, cols, rows);
+  if (!fit.valid) {
+    if (!warned_pnp_unavailable_) {
+      warned_pnp_unavailable_ = true;
+      std::cerr << "[armor][WARN] 帧 " << cols << "x" << rows
+                << " 无法安全缩放内参（标定矩阵非法），本帧跳过 PnP\n";
+    }
+    return nullptr;
+  }
+  if (!fit.resolution_known) {
+    // 标定分辨率未知：无法核对帧是否与标定一致。
+    if (!options_.vehicle.empty()) {
+      // 有档案却连 camera 宽高都没有：档案不自洽，禁用 PnP，不瞎算。
+      if (!warned_pnp_unavailable_) {
+        warned_pnp_unavailable_ = true;
+        std::cerr << "[armor][WARN] 档案 '" << options_.vehicle
+                  << "' 未声明 camera 宽高，无法核对内参分辨率，PnP 禁用\n";
+      }
+      return nullptr;
+    }
+    // 老路径（无兵种档案）从来不声明分辨率：沿用原内参，但只提醒一次。
+    if (!warned_unknown_resolution_) {
+      warned_unknown_resolution_ = true;
+      std::cerr << "[armor][WARN] 未声明标定分辨率（camera_width/height=0），"
+                   "无法核对帧 "
+                << cols << "x" << rows
+                << " 与标定是否一致；沿用原内参，降采样时会算错距离\n";
+    }
+    return solver_.has_value() ? &*solver_ : nullptr;
+  }
+  if (!fit.scaled)
+    return solver_.has_value() ? &*solver_ : nullptr;
+  // 尺寸变了才重建；同一尺寸复用缓存，避免每帧重建 Solver。
+  if (frame_solver_.has_value() && frame_solver_cols_ == cols &&
+      frame_solver_rows_ == rows)
+    return &*frame_solver_;
+  std::cerr << "[armor] 帧 " << cols << "x" << rows << " 与标定分辨率 "
+            << options_.camera_width << "x" << options_.camera_height
+            << " 不同，内参缩放 sx=" << fixed3(fit.scale_x)
+            << " sy=" << fixed3(fit.scale_y) << "（畸变系数不缩放）\n";
+  frame_solver_.emplace(fit.camera_matrix, options_.distortion.value(),
+                        options_.camera_to_gimbal);
+  frame_solver_cols_ = cols;
+  frame_solver_rows_ = rows;
+  return &*frame_solver_;
+}
+
 std::vector<Observation> ArmorDetector::detect(const cv::Mat &bgr_image,
                                                std::uint64_t stamp_ns) {
   last_frame_ = single_->detect(bgr_image);
+  // 内参按本帧实际尺寸取：降采样帧必须用缩放后的 K，否则距离整体算错。
+  const Solver *solver = solver_for_frame(bgr_image.cols, bgr_image.rows);
   std::vector<Observation> observations;
   observations.reserve(last_frame_.armors.size());
   for (const ArmorDetection &armor : last_frame_.armors) {
@@ -253,9 +361,9 @@ std::vector<Observation> ArmorDetector::detect(const cv::Mat &bgr_image,
     observation.target_type = armor.id;
     observation.armor_color = armor.color;
     observation.armor_type = armor.type;
-    if (solver_.has_value()) {
+    if (solver != nullptr) {
       const PnPResult pose =
-          solver_->solve(to_armor_corners(armor.corners), options_.armor_size);
+          solver->solve(to_armor_corners(armor.corners), options_.armor_size);
       observation.reprojection_error = pose.reprojection_error;
       // 有效性由纯函数统一判定：位置可用(pose_valid)与法向可信
       // (normal_valid) 是两层独立口径，不再用"重投影误差 0"当哨兵。
