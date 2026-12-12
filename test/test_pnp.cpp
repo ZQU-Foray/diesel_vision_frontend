@@ -292,3 +292,74 @@ TEST(PnPSolverTest, PicksFrontFacingSolutionInsteadOfTheMirror) {
   EXPECT_EQ(result.pnp_candidates, 2);
   EXPECT_FALSE(result.pnp_ambiguous);
 }
+
+// ---- Observation 有效性分层（H2）----
+// 纯函数口径：位置可用与法向可信是两层，不允许再用"重投影误差 0"当哨兵。
+TEST(PoseValidityTest, PnPFailureMeansNoPoseAndNoNormal) {
+  const PnPResult result{}; // success=false 是默认值
+  const PoseValidity validity = classify_pose_validity(result);
+  EXPECT_FALSE(validity.pose_valid);
+  EXPECT_FALSE(validity.normal_valid);
+}
+
+TEST(PoseValidityTest, SuccessWithMirrorAmbiguityKeepsPoseButDropsNormal) {
+  PnPResult result;
+  result.success = true;
+  result.tvec_in_camera = cv::Vec3d(0.1, -0.2, 2.0);
+  result.pnp_ambiguous = true;
+  const PoseValidity validity = classify_pose_validity(result);
+  EXPECT_TRUE(validity.pose_valid) << "位置解出来了就应该标 pose_valid";
+  EXPECT_FALSE(validity.normal_valid) << "镜像解下法向不可信，必须独立降级";
+}
+
+TEST(PoseValidityTest, SuccessWithoutAmbiguityEnablesBothLayers) {
+  PnPResult result;
+  result.success = true;
+  result.tvec_in_camera = cv::Vec3d(0.1, -0.2, 2.0);
+  result.pnp_ambiguous = false;
+  const PoseValidity validity = classify_pose_validity(result);
+  EXPECT_TRUE(validity.pose_valid);
+  EXPECT_TRUE(validity.normal_valid);
+}
+
+TEST(PoseValidityTest, NonPositiveDepthAndNonFiniteTranslationAreRejected) {
+  PnPResult behind;
+  behind.success = true;
+  behind.pnp_ambiguous = false;
+  behind.tvec_in_camera = cv::Vec3d(0.0, 0.0, -1.0); // 板子在相机背后
+  EXPECT_FALSE(classify_pose_validity(behind).pose_valid);
+
+  PnPResult nan_result;
+  nan_result.success = true;
+  nan_result.pnp_ambiguous = false;
+  nan_result.tvec_in_camera =
+      cv::Vec3d(std::numeric_limits<double>::quiet_NaN(), 0.0, 1.0);
+  EXPECT_FALSE(classify_pose_validity(nan_result).pose_valid);
+  EXPECT_FALSE(classify_pose_validity(nan_result).normal_valid);
+}
+
+TEST(PoseValidityTest, RealSolverResultMarksBothLayers) {
+  const float w = 0.3F;
+  const float h = 0.2F;
+  const cv::Vec3d rvec(0.2, 0.1, 0.3);
+  const cv::Vec3d tvec(1.0, 0.5, 2.0);
+  cv::Mat camera_matrix = (cv::Mat_<double>(3, 3) << 800.0, 0.0, 640.0, 0.0,
+                           800.0, 512.0, 0.0, 0.0, 1.0);
+  cv::Mat distortion_coeffs = cv::Mat::zeros(1, 5, CV_64F);
+  const std::vector<cv::Point3f> object_points{{-w / 2, +h / 2, 0.0F},
+                                               {+w / 2, +h / 2, 0.0F},
+                                               {+w / 2, -h / 2, 0.0F},
+                                               {-w / 2, -h / 2, 0.0F}};
+  std::vector<cv::Point2f> image_corners;
+  cv::projectPoints(object_points, rvec, tvec, camera_matrix, distortion_coeffs,
+                    image_corners);
+  const Camera2gimbal identity{cv::Matx33d::eye(), cv::Vec3d{0.0, 0.0, 0.0}};
+  const Solver solver(camera_matrix, distortion_coeffs, identity);
+  const ArmorCorners corners{image_corners[0], image_corners[1],
+                             image_corners[2], image_corners[3]};
+  const PnPResult result = solver.solve(corners, ArmorSize{w, h});
+  ASSERT_TRUE(result.success);
+  const PoseValidity validity = classify_pose_validity(result);
+  EXPECT_TRUE(validity.pose_valid);
+  EXPECT_EQ(validity.normal_valid, !result.pnp_ambiguous);
+}

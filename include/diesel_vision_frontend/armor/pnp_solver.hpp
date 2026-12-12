@@ -32,6 +32,18 @@ struct PnPResult {
   int pnp_candidates{};
   bool pnp_ambiguous{true};
 };
+/// 观测有效性分层：把 PnP 结果翻成"位置可用 / 法向可信"两个独立布尔。
+/// 纯数据，便于单测钉住口径（不要再用数值 0 当哨兵）。
+struct PoseValidity {
+  bool pose_valid = false;
+  bool normal_valid = false;
+};
+
+/// 纯函数（不依赖文件/环境）：
+///   * pose_valid   = success 且 tvec 三个分量有限且 z > 0；
+///   * normal_valid = pose_valid 且 !pnp_ambiguous（平面靶标镜像解不可信）。
+PoseValidity classify_pose_validity(const PnPResult &result);
+
 // 相机系到云台系
 struct Camera2gimbal {
   cv::Matx33d R;

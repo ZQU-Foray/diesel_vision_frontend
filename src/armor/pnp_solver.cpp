@@ -135,7 +135,7 @@ PnPResult Solver::solve(const ArmorCorners &corners,
   };
 
   std::vector<cv::Point2f>
-      projected_points;            // 根据r 和 t再用真实装甲板尺寸预测出的角点
+      projected_points; // 根据r 和 t再用真实装甲板尺寸预测出的角点
   cv::projectPoints(object_points, // 装甲板系 我称为实际
                     rvec, tvec, camera_matrix_, distortion_coffs_,
                     projected_points);
@@ -158,6 +158,17 @@ PnPResult Solver::solve(const ArmorCorners &corners,
   result.success = true;
 
   return result;
+}
+
+PoseValidity classify_pose_validity(const PnPResult &result) {
+  PoseValidity validity;
+  const cv::Vec3d &tvec = result.tvec_in_camera;
+  const bool finite = std::isfinite(tvec[0]) && std::isfinite(tvec[1]) &&
+                      std::isfinite(tvec[2]);
+  validity.pose_valid = result.success && finite && tvec[2] > 0.0;
+  // 平面靶标有镜像解时法向不可信：位姿可用但法向降级，不能混为一谈。
+  validity.normal_valid = validity.pose_valid && !result.pnp_ambiguous;
+  return validity;
 }
 
 cv::Vec3d transform_point_c2g(const Camera2gimbal &Camera2gimbal,
