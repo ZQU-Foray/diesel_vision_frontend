@@ -14,7 +14,8 @@
 //    reprojection_error 四个数值字段一律填 quiet_NaN，禁止填 0。
 //    注意 msg 没有 pose_valid 字段：镜像歧义（位置可用但法向不可信）目前也走
 //    NaN 分支，属保守口径，待 interfaces 补 pose_valid。
-//  - 前端不做朝向估计：normal_valid=true 时 yaw 保留 0.0（0 表示"不做估计"）。
+//  - 前端不做朝向估计：yaw 恒填 NaN（协议规定未知时填 NaN，不得填 0 冒充）；
+//    后端由 normal_camera 用 atan2 自行求 yaw。
 //  - 图像采集时刻用绝对 ROS 时间（与后端壳 X-2 口径一致）。
 //  - 手眼/内参来自兵种档案；frame_id 用 camera_optical_frame（REP-105）。
 #include <rclcpp/rclcpp.hpp>
@@ -150,7 +151,8 @@ private:
         o.normal_camera = {float(obs.normal_camera[0]),
                            float(obs.normal_camera[1]),
                            float(obs.normal_camera[2])};
-        o.yaw = 0.0F; // 前端不做朝向估计，0 表示"不做估计"
+        // 协议：yaw 未知填 NaN、不得填 0；前端不估朝向，后端由法向求 yaw。
+        o.yaw = kNaN;
         o.reprojection_error = static_cast<float>(obs.reprojection_error);
       } else {
         // 镜像解 / 未标定 / 未解算：位置与法向都不可信，四个字段全 NaN。
