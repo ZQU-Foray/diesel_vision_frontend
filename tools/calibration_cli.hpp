@@ -100,7 +100,9 @@ inline Options parse_args(int argc, const char *const *argv) {
       o.measure_distance = true;
       continue;
     }
-    if (i + 1 >= argc)
+    if (i + 1 >= argc || argv[i + 1][0] == 0 ||
+        std::string(argv[i + 1]).rfind("--", 0) == 0 ||
+        std::string(argv[i + 1]) == "-h")
       throw std::runtime_error("missing value for " + a);
     const std::string v = argv[++i];
     if (a == "--cols" || a == "--rows")

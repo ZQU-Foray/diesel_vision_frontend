@@ -17,7 +17,7 @@ TEST(CalibrationCli, ConvertsSquaresToInnerCorners) {
 }
 
 TEST(CalibrationCli, RejectsMalformedCounts) {
-  for (auto value : {"", "abc", "12abc", "3.5", "99999999999999999999"}) {
+  for (auto value : {"abc", "12abc", "3.5", "99999999999999999999"}) {
     SCOPED_TRACE(value);
     EXPECT_THROW(parse({"calibrate", "--cols", value}), std::invalid_argument);
   }
@@ -37,6 +37,8 @@ TEST(CalibrationCli, RejectsUnderflowBeforeConversion) {
 }
 
 TEST(CalibrationCli, RejectsMissingOrUnknownArguments) {
+  EXPECT_THROW(parse({"calibrate", "--out", ""}), std::runtime_error);
+  EXPECT_THROW(parse({"calibrate", "--cols", ""}), std::runtime_error);
   EXPECT_THROW(parse({"calibrate", "--cols"}), std::runtime_error);
   EXPECT_THROW(parse({"calibrate", "--unknown", "1"}), std::runtime_error);
 }

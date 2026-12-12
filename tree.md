@@ -2,6 +2,8 @@
 
 ## 2026-12-12 棋盘格命令行
 
+参数组合由 GTest 检查，缺值时的退出码与诊断由进程测试检查。
+
 `test/check_calibration_exit.cmake` 在构建棋盘格工具时检查实际进程的退出状态。
 
 `test/test_calibration_cli.cpp` 通过 CTest 运行，无需相机或 MVS SDK。
