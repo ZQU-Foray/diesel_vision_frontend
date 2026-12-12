@@ -154,8 +154,8 @@ TEST(VehiclePlateModelTest, ProjectionKeepsCornerOrder) {
     EXPECT_TRUE(std::isfinite(pixel.x));
     EXPECT_TRUE(std::isfinite(pixel.y));
   }
-  EXPECT_LT(pixels[0].x, pixels[1].x); // 左上在右上左边
-  EXPECT_LT(pixels[0].y, pixels[3].y); // 左上在左下上边（y 向下）
+  EXPECT_LT(pixels[0].x, pixels[1].x);         // 左上在右上左边
+  EXPECT_LT(pixels[0].y, pixels[3].y);         // 左上在左下上边（y 向下）
   EXPECT_NEAR(pixels[0].y, pixels[1].y, 1e-6); // 上边水平
 }
 

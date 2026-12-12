@@ -59,7 +59,7 @@ public:
 
   struct Frame {
     std::vector<ArmorDetection> armors; // 仅唯一配对、四点可用的目标
-    PatternMatchResult matches; // 按原始候选下标保留失败原因
+    PatternMatchResult matches;         // 按原始候选下标保留失败原因
     std::size_t pose_candidates = 0;
     std::size_t pattern_candidates = 0;
     Timing timing;

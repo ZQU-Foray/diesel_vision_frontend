@@ -16,15 +16,15 @@ namespace diesel_vision_frontend {
 // 迁移期保留（测试与历史工具在用），**新代码不要用**：唯一公开入口是
 // `SingleDetector` + `Solver` + `Observation`。
 // 装甲板识别结果
-struct [[deprecated(
-    "use SingleDetector + Solver + Observation")]] ArmorObservation {
+struct [[deprecated("use SingleDetector + Solver + Observation")]]
+ArmorObservation {
   ArmorDetection detection; // detect 层结果
   PnPResult pose;           // pnp 层结果
 };
 // 每一帧结果（历史双模型链路，迁移期保留）
-struct [[deprecated(
-    "use SingleDetector + Solver + Observation")]] VisionFrameResult {
-  std::vector<ArmorObservation> armors; // 仅 PnP 成功的装甲板，供下游使用
+struct [[deprecated("use SingleDetector + Solver + Observation")]]
+VisionFrameResult {
+  std::vector<ArmorObservation> armors;   // 仅 PnP 成功的装甲板，供下游使用
   std::vector<ArmorDetection> detections; // 全部检测结果，保留原始顺序供连调
   std::vector<PnPResult>
       pnp_by_detection; // 与 detections 同下标；失败时 success=false
