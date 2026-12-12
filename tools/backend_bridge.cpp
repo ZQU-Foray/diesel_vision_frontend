@@ -1,6 +1,6 @@
-#include "diesel_vision_frontend/armor/armor_pipeline.hpp"
-#include "diesel_vision_frontend/armor/pnp_solver.hpp"
-#include "diesel_vision_frontend/armor/single_detector.hpp"
+#include "diesel_vision_frontend/armor/armor_detector.hpp"
+#include "diesel_vision_frontend/common/detector_registry.hpp"
+#include "diesel_vision_frontend/common/observation.hpp"
 #include "diesel_vision_frontend/common/vehicle_profile.hpp"
 
 #include <opencv2/imgcodecs.hpp>
@@ -14,6 +14,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace fe = diesel_vision_frontend;
@@ -49,17 +50,17 @@ int main(int argc, char **argv) {
     std::cerr << "profile has no intrinsics\n";
     return 2;
   }
-  fe::Camera2gimbal c2g;
-  c2g.R = profile.extrinsics_R;
-  c2g.t = profile.extrinsics_t;
-  fe::Solver solver(profile.camera_matrix, profile.distortion, c2g);
-  fe::SingleDetectorOptions det_options;
-  det_options.model = model_path;
-  det_options.input_w = profile.model_input_w > 0 ? profile.model_input_w : 640;
-  det_options.input_h = profile.model_input_h > 0 ? profile.model_input_h : 480;
-  fe::SingleDetector detector(det_options);
-  const fe::ArmorSize size{static_cast<float>(profile.armor_width_m),
-                           static_cast<float>(profile.armor_height_m)};
+  // 装配走唯一入口 ArmorDetector：档案例负责 letterbox 几何 / 内参 / 板尺寸，
+  // 手眼外参（相机系 → 云台系）按档案在此显式补上。
+  fe::DetectorConfig config;
+  config.name = "armor";
+  config.target_class = fe::TargetClass::Armor;
+  config.params["pose_model"] = model_path;
+  fe::ArmorDetectorOptions det_options =
+      fe::ArmorDetectorOptions::from_config(config, profile);
+  det_options.camera_to_gimbal.R = profile.extrinsics_R;
+  det_options.camera_to_gimbal.t = profile.extrinsics_t;
+  fe::ArmorDetector detector(std::move(det_options));
 
   be::HandEyeCalibration handeye;
   for (int r = 0; r < 3; ++r)
@@ -88,36 +89,35 @@ int main(int argc, char **argv) {
     cv::Mat img = cv::imread(path);
     if (img.empty())
       continue;
-    const auto detected = detector.detect(img);
-    const auto result = fe::process_armor_solver(detected.armors, solver, size);
+    const std::vector<fe::Observation> observations = detector.detect(img);
     const double t =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
             .count();
     std::vector<be::Observation> obs;
-    for (const auto &armor : result.armors) {
-      if (armor.detection.id < 0 || !armor.pose.success)
+    for (const auto &fe_obs : observations) {
+      // 位置未解算的观测不下发（法向是否可信由 normal_valid 单独表达）。
+      if (!fe_obs.pose_valid)
         continue;
       be::Observation o;
       o.stamp_s = t;
       o.target_class = be::TargetClass::Armor;
       o.source = be::ObservationSource::OwnCamera;
-      o.xyz_camera = Eigen::Vector3d(armor.pose.tvec_in_camera[0],
-                                     armor.pose.tvec_in_camera[1],
-                                     armor.pose.tvec_in_camera[2]);
-      // 板面法向朝向相机：取板坐标系 -z（PnP 的 +z 指向板内）。
-      const auto n = armor.pose.R_armor2camera * cv::Vec3d(0.0, 0.0, -1.0);
-      o.normal_camera = Eigen::Vector3d(n[0], n[1], n[2]);
-      // 板号未知：前端只给兵种，后端 Tracker 按几何关联。
-      o.armor_id = -1; // Tracker 按几何关联，不按检测顺序伪造板号
-      o.target_type = armor.detection.id;
-      o.armor_color = armor.detection.color == fe::ArmorColor::Red
+      o.xyz_camera = Eigen::Vector3d(fe_obs.xyz_camera[0], fe_obs.xyz_camera[1],
+                                     fe_obs.xyz_camera[2]);
+      o.normal_camera =
+          Eigen::Vector3d(fe_obs.normal_camera[0], fe_obs.normal_camera[1],
+                          fe_obs.normal_camera[2]);
+      // 板号未知：核心填 -1，后端 Tracker 按几何关联。
+      o.armor_id = fe_obs.armor_id;
+      o.target_type = fe_obs.target_type;
+      o.armor_color = fe_obs.armor_color == fe::ArmorColor::Red
                           ? be::ArmorColor::Red
-                      : armor.detection.color == fe::ArmorColor::Blue
+                      : fe_obs.armor_color == fe::ArmorColor::Blue
                           ? be::ArmorColor::Blue
                           : be::ArmorColor::Unknown;
-      o.normal_valid = true;
-      o.reprojection_error = armor.pose.reprojection_error;
-      o.confidence = armor.detection.confidence;
+      o.normal_valid = fe_obs.normal_valid;
+      o.reprojection_error = fe_obs.reprojection_error;
+      o.confidence = fe_obs.confidence;
       obs.push_back(o);
     }
     det_total += static_cast<int>(obs.size());
