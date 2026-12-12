@@ -48,8 +48,8 @@ struct LetterboxPlan {
 ///   * `legacy_letterbox`：旧的方画布（左上对齐、不填充），保住老调用方行为。
 /// 换兵种 = 换档案，不改代码。
 struct LetterboxGeometry {
-  int input_w = 0; ///< 模型输入区域宽（档案 model.input_w）
-  int input_h = 0; ///< 模型输入区域高（档案 model.input_h）
+  int input_w = 0;    ///< 模型输入区域宽（档案 model.input_w）
+  int input_h = 0;    ///< 模型输入区域高（档案 model.input_h）
   bool center = true; ///< true = 居中填充；false = 左上对齐（旧行为）
 
   bool valid() const { return input_w > 0 && input_h > 0; }

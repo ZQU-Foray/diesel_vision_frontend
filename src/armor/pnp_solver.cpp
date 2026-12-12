@@ -135,7 +135,7 @@ PnPResult Solver::solve(const ArmorCorners &corners,
   };
 
   std::vector<cv::Point2f>
-      projected_points; // 根据r 和 t再用真实装甲板尺寸预测出的角点
+      projected_points;            // 根据r 和 t再用真实装甲板尺寸预测出的角点
   cv::projectPoints(object_points, // 装甲板系 我称为实际
                     rvec, tvec, camera_matrix_, distortion_coffs_,
                     projected_points);
