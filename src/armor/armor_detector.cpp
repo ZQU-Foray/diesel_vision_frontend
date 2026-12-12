@@ -36,11 +36,6 @@ to_corner_array(const std::vector<cv::Point2f> &corners) {
   return {corners[0], corners[1], corners[2], corners[3]};
 }
 
-bool is_finite(const cv::Vec3d &value) {
-  return std::isfinite(value[0]) && std::isfinite(value[1]) &&
-         std::isfinite(value[2]);
-}
-
 /// 装甲板法向 = 装甲板系 z 轴（PnP 的第三列）；朝外为正。
 cv::Vec3d normal_from_rotation(const cv::Matx33d &rotation) {
   const cv::Vec3d normal{rotation(0, 2), rotation(1, 2), rotation(2, 2)};
@@ -262,10 +257,13 @@ std::vector<Observation> ArmorDetector::detect(const cv::Mat &bgr_image,
       const PnPResult pose =
           solver_->solve(to_armor_corners(armor.corners), options_.armor_size);
       observation.reprojection_error = pose.reprojection_error;
-      if (pose.success && is_finite(pose.tvec_in_camera) &&
-          pose.tvec_in_camera[2] > 0.0) {
+      // 有效性由纯函数统一判定：位置可用(pose_valid)与法向可信
+      // (normal_valid) 是两层独立口径，不再用"重投影误差 0"当哨兵。
+      const PoseValidity validity = classify_pose_validity(pose);
+      if (validity.pose_valid) {
         observation.xyz_camera = pose.tvec_in_camera;
-        if (!pose.pnp_ambiguous) {
+        observation.pose_valid = true;
+        if (validity.normal_valid) {
           // 平面靶标有镜像解时法向不可信，交给下游降级处理
           observation.normal_camera = normal_from_rotation(pose.R_armor2camera);
           observation.normal_valid = true;
@@ -283,6 +281,21 @@ std::unique_ptr<Detector> make_armor_detector(const DetectorConfig &config) {
 }
 } // namespace
 
-DIESEL_REGISTER_DETECTOR("armor", Armor, make_armor_detector);
+void register_armor_detector() {
+  DetectorRegistry &registry = DetectorRegistry::instance();
+  if (registry.contains("armor")) {
+    return; // 幂等：静态初始化与显式入口谁先到都不重复注册
+  }
+  registry.add("armor", TargetClass::Armor, make_armor_detector);
+}
+
+namespace {
+// 共享库/插件加载路径：保持静态初始化自动注册（行为不变）。
+// 静态链接场景若链接器丢弃本 TU，调用 ensure_detectors_registered() 兜底。
+const bool kArmorDetectorRegistered = [] {
+  register_armor_detector();
+  return true;
+}();
+} // namespace
 
 } // namespace diesel_vision_frontend

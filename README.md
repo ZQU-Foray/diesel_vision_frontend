@@ -17,7 +17,7 @@ src/arm/marker_sim_bridge.cpp提供图像文件与内参输入，输出相机系
 
 ```text
 src/
-├── armor/   双模型装甲板检测、图案匹配、装甲板PnP与流水线
+├── armor/   装甲板相关接口（单模型为当前入口，双模型仅供历史对照）
 ├── arm/     机械臂目标观测校验（尚无真实识别器）
 └── common/  多业务检测器注册与配置装配
 ```
@@ -33,7 +33,7 @@ src/
 视觉前端：装甲板、机械臂目标等业务的识别与 PnP 几何。装甲板检测已实现，机械臂当前仅建立观测接口。
 
 对外输出逐帧 `Observation`（相机系位置、板法向、置信度）；多源融合、跟踪与 `WorldSnapshot` 生成归 `diesel_vision_backend`。
-单模型四类输出提供兵种候选 `target_type`，不提供稳定局部板号，因此 `armor_id=-1`；后端按几何关联。颜色未经独立验收时为 `Unknown`。
+单模型输出提供兵种候选 `target_type`，不提供稳定局部板号，因此 `armor_id=-1`；后端按几何关联。颜色未经独立验收时为 `Unknown`。
 位置与法向均在相机坐标系输出；PnP 的相机系旋转先求法向，云台外参只用于独立的云台系结果，不能混用。
 
 ---
@@ -42,12 +42,40 @@ src/
 
 > 当前正式入口为单模型装甲板检测、PnP、后端跟踪和干跑角度输出；双模型保留历史对照。
 
-当前单模型 ONNX 输出 `[1,20,N]`：框 4 行、联合四类（红哨兵、红步兵、蓝哨兵、蓝步兵）4 行、角点 12 行。候选检出 conf 暂用 0.30；这不是敌我确认门槛。Jetson 原生 TensorRT 部署性能在个人测试仓单独测量。
+关于模型输出的历史描述已更正，详见 [2026-12-11 决策记录](decision.md#output-contract-correction)。
 当前模型颜色默认输出 `Unknown`，`auto_aim --arm` 会拒绝启动；无 MCU 干跑仍可验证检测、PnP、跟踪与角度输出。
 
 当前 Pose 训练标签契约为 **0=红、1=蓝**（图案模型类别另行定义）。2026-11-08 已纠正本地训练配置、当前 `best.pt`/`best.onnx` 的类别名称和 `DualDetector` 的数字→颜色映射；换用其他 Pose 权重前必须核对该权重自身的标签数字约定，不能仅凭显示名称推断。
 
-正式装甲板入口使用 `SingleDetector` 和 `Solver`；`DualDetector` 为历史对照。`sp_lightbar_geometry` 仅是历史仿真适配工具，真实链路不使用灯条端点。海康相机调试工具只采图、检测并可选显示相机系 PnP；实机外参与时间对齐仍需验收。
+## 唯一公开入口与迁移（2026-12-12）
+
+**唯一公开入口**：`SingleDetector`（检测）+ `Solver`（PnP）+ `Observation`（逐帧契约）。
+新代码只依赖这三样。
+
+历史双模型链路（`DualDetector`、`ArmorPipeline`、`ArmorObservation`、`VisionFrameResult`、
+`process_armor_solver/frame`）已标注 `[[deprecated("use SingleDetector + Solver + Observation")]]`：
+
+- **保留不删**：图案模型对照实验与历史调试工具仍在用，删掉会断掉迁移期证据；
+- **新代码引入即编译告警**（`-Wdeprecated-declarations`），CI 与本地都能看到；
+- 告警抑制只发生在旧链路自身的实现 TU（文件内 `#pragma`）与两个旧链路测试目标
+  （`-Wno-deprecated-declarations`），没有全局关闭。
+
+`sp_lightbar_geometry` 仅是历史仿真适配工具，真实链路不使用灯条端点。海康相机调试工具只采图、检测并可选显示相机系 PnP；实机外参与时间对齐仍需验收。
+
+### 单模型输出契约（解耦头，非联合四类）
+
+模型输出 `[1, 20, N]`，每列 = 4 个框参数 + 4 个类别分 + 4×3 关键点：
+
+| 通道 | 含义 |
+|---|---|
+| ch4 / ch5 | **颜色分支**：红 / 蓝 |
+| ch6 / ch7 | **兵种分支**：哨兵 / 步兵 |
+
+- 颜色与兵种**各自 argmax**，不是四个通道联合 argmax（联合 argmax 会把红步兵判成哨兵）；
+- 候选置信度 = `min(颜色分, 兵种分)`，默认候选阈值 **0.30**（`SingleDetectorOptions::conf_thres`）；
+- 颜色默认输出 **`Unknown`**：当前权重高点颜色仍会错，只有显式打开
+  `confirm_color=true`（需先独立验收颜色）才输出红/蓝；
+- 局部板号不提供（`armor_id=-1`），由后端按几何关联。
 
 ## 多目标检测抽象
 
@@ -66,8 +94,43 @@ armor.pose_model = /path/pose.onnx
 一段 `enabled` + `<名字>.*` 配置。核心流水线、`DetectorRegistry` 与后端消费代码都不改；
 `test/test_detector_registry.cpp` 用假检测器把这条契约钉成回归测试（未注册名、重复注册、重复键、非法数字都直接报错，不静默降级）。
 
-装甲板是首个实现 `ArmorDetector`：内部使用 `SingleDetector` + `PnP`，无标定时只输出像素四角并显式置 `normal_valid=false`，
-不会伪造位置。
+装甲板是首个实现 `ArmorDetector`：内部使用 `SingleDetector` + `PnP`。
+
+`Observation` 的有效性分两层、互相独立（禁止再用"重投影误差 0"当哨兵）：
+
+| 字段 | 语义 | 置 false 时 |
+|---|---|---|
+| `pose_valid` | 位置可用：PnP 成功、平移有限且深度为正 | `xyz_camera` 全 0，重投影误差无意义 |
+| `normal_valid` | 法向可信：还需 PnP 无镜像歧义（`pnp_ambiguous=false`） | `normal_camera` 全 0、`yaw` 无意义 |
+
+判定口径由纯函数 `classify_pose_validity(PnPResult)` 统一给出，检测器只做搬运，
+单测钉住"PnP 失败 → 两个都 false"与"成功但镜像歧义 → `pose_valid=true` /
+`normal_valid=false`"两组边界。
+
+### 档案目录解析顺序
+
+`vehicle_profile_dir()` 不再依赖编进库里的源码绝对路径，顺序为：
+
+1. 环境变量 `DIESEL_VEHICLE_DIR`（旧名 `FORAY_VEHICLE_DIR` 兼容）——显式覆盖，不检查存在性；
+2. 安装期 share 目录 `<prefix>/share/diesel_vision_frontend/config/vehicles`——由本库真实
+   路径（`dladdr`）推出，移动/只读部署也能命中；
+3. 源码树 `<package>/config/vehicles`——**仅开发机兜底**，命中时向 stderr 打一次警告；
+4. 全都不存在时抛 `VehicleProfileError`，消息里列出**所有**尝试路径。
+
+解析逻辑拆成纯函数 `choose_vehicle_dir()` / `install_vehicle_dir_from_library()`，
+单测覆盖"环境变量命中 / 安装目录命中 / 全部失败诊断"。
+
+### 检测器注册的显式入口
+
+注册仍靠 `DIESEL_REGISTER_DETECTOR` 的静态初始化（共享库/插件路径行为不变）。
+静态链接或部分链接场景下，注册 TU 可能因"无外部引用"被链接器丢弃，入口处调用一次：
+
+```cpp
+diesel_vision_frontend::ensure_detectors_registered();  // 幂等，重复调用不抛
+```
+
+新增一类检测器时，除了注册宏，还要提供 `register_<name>_detector()` 并加入
+`ensure_detectors_registered()`，保证静态链接同样可用。
 
 ### 实车相机只读调试
 
@@ -90,7 +153,7 @@ colcon build --packages-select diesel_vision_frontend --cmake-args -DCMAKE_BUILD
   --armor-width-mm <实测宽> --armor-height-mm <实测高> --threads 8
 ```
 
-窗口绿色为双模型唯一配对后的装甲板、黄色小点数字 0–3 为外轮廓角点顺序，右侧显示两模型候选数、配对数、类别、置信度、相机系 `xyz`（米）与 PnP 重投影误差。`q`/Esc 退出。未配对候选仅计数，不画框；无外轮廓实测尺寸时只做检测，不报告距离。相机分辨率与标定不符会禁用 PnP。此入口没有任何云台控制链路。
+以下为历史双模型工具的显示说明。窗口绿色为双模型唯一配对后的装甲板、黄色小点数字 0–3 为外轮廓角点顺序，右侧显示两模型候选数、配对数、类别、置信度、相机系 `xyz`（米）与 PnP 重投影误差。`q`/Esc 退出。未配对候选仅计数，不画框；无外轮廓实测尺寸时只做检测，不报告距离。相机分辨率与标定不符会禁用 PnP。此入口没有任何云台控制链路。
 
 ```bash
 # 1. 拉取（仓齐备后改为从元仓 diesel_ws 一键拉取）

@@ -63,6 +63,7 @@ TEST(ArmorDetectorTest,
     EXPECT_EQ(*observation.armor_color, detection.color);
     EXPECT_EQ(*observation.armor_type, detection.type);
     // 无标定时只保证像素四角，位置/法向必须显式标记无效
+    EXPECT_FALSE(observation.pose_valid);
     EXPECT_FALSE(observation.normal_valid);
     EXPECT_DOUBLE_EQ(observation.xyz_camera[2], 0.0);
   }
