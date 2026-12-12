@@ -23,7 +23,7 @@ struct VehiclePlateModel {
   double radius_m = 0.0;       ///< r：0/2 号板到车心的水平半径
   double radius_delta_m = 0.0; ///< l：奇数板相对 0/2 号的水平半径差
   double height_delta_m = 0.0; ///< h：奇数板相对 0/2 号的高度差
-  double plate_width_m = 0.0;  ///< 板外轮廓宽（与 PnP 用的尺寸同一份）
+  double plate_width_m = 0.0; ///< 板外轮廓宽（与 PnP 用的尺寸同一份）
   double plate_height_m = 0.0; ///< 板外轮廓高
   /// 半径与板尺寸必须为正且全部有限；不满足时不产出任何板，宁可空白也不画假几何。
   bool usable() const;
@@ -35,7 +35,7 @@ struct VehiclePlateModel {
 /// 本仓 PnP 输出的相机系就是这个约定；要换到云台系，由调用方先做外参变换。
 struct VehiclePose {
   cv::Vec3d center{0.0, 0.0, 0.0}; ///< 车体中心
-  double heading_rad = 0.0;        ///< a：车体朝向，决定 0 号板落在哪个方向
+  double heading_rad = 0.0; ///< a：车体朝向，决定 0 号板落在哪个方向
 };
 
 /// 一块板的 3D 四边形。
