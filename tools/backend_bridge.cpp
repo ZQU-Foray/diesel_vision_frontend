@@ -1,3 +1,5 @@
+#include "cli_parse.hpp"
+
 #include "diesel_vision_frontend/armor/armor_pipeline.hpp"
 #include "diesel_vision_frontend/armor/pnp_solver.hpp"
 #include "diesel_vision_frontend/armor/single_detector.hpp"
@@ -35,8 +37,12 @@ int main(int argc, char **argv) {
       image_dir = next();
     else if (a == "--model")
       model_path = next();
-    else if (a == "--max-frames")
-      max_frames = std::stoi(next());
+    else if (a == "--max-frames") {
+      if (!diesel_vision_tools::parse_cli_int(next(), max_frames)) {
+        std::cerr << "invalid value for --max-frames\n";
+        return 2;
+      }
+    }
   }
   if (image_dir.empty() || model_path.empty()) {
     std::cerr << "usage: --image-dir DIR --model ONNX [--vehicle NAME] "

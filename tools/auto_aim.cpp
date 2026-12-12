@@ -2,6 +2,8 @@
 // 链路：相机/回放 → 单模型检测 → PnP → 后端 AimPipeline → 云台目标角
 //       → （可选）NativeControlLoop 经 platform RoboLink 下发。
 // 无 --link-device 时为干跑：只产出并打印瞄准角，不下发任何控制。
+#include "cli_parse.hpp"
+
 #include "diesel_vision_frontend/armor/armor_pipeline.hpp"
 #include "diesel_vision_frontend/armor/pnp_solver.hpp"
 #include "diesel_vision_frontend/armor/single_detector.hpp"
@@ -61,14 +63,27 @@ int main(int argc, char **argv) {
       link_device = next();
     else if (a == "--arm")
       arm = true;
-    else if (a == "--max-frames")
-      max_frames = std::stoi(next());
-    else if (a == "--exposure-us")
-      exposure_us = std::stod(next());
-    else if (a == "--gain")
-      gain = std::stod(next());
-    else if (a == "--rate-deg-s")
-      rate_deg_s = std::stod(next());
+    else if (a == "--max-frames") {
+      if (!diesel_vision_tools::parse_cli_int(next(), max_frames)) {
+        std::cerr << "invalid value for --max-frames\n";
+        return 2;
+      }
+    } else if (a == "--exposure-us") {
+      if (!diesel_vision_tools::parse_cli_double(next(), exposure_us)) {
+        std::cerr << "invalid value for --exposure-us\n";
+        return 2;
+      }
+    } else if (a == "--gain") {
+      if (!diesel_vision_tools::parse_cli_double(next(), gain)) {
+        std::cerr << "invalid value for --gain\n";
+        return 2;
+      }
+    } else if (a == "--rate-deg-s") {
+      if (!diesel_vision_tools::parse_cli_double(next(), rate_deg_s)) {
+        std::cerr << "invalid value for --rate-deg-s\n";
+        return 2;
+      }
+    }
   }
   if (model_path.empty()) {
     std::cerr << "usage: --model ONNX [--vehicle NAME] [--images DIR | --video "
@@ -220,7 +235,8 @@ int main(int argc, char **argv) {
   if (control)
     queued = control->feedback().queued_controls;
   std::printf(
-      "SUMMARY frames=%d detections=%d valid=%d submitted=%d queued=%d\n",
-      frames, det_total, valid, submitted, queued);
+      "SUMMARY frames=%d detections=%d valid=%d submitted=%d queued=%llu\n",
+      frames, det_total, valid, submitted,
+      static_cast<unsigned long long>(queued));
   return 0;
 }
