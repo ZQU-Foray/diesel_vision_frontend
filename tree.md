@@ -1,47 +1,51 @@
 # 目录结构说明
 
-## 目录结构
+目录清单描述当前分支。下方带日期的迁移记录仅反映当时状态，当前入口见 [快速开始](README.md#快速开始)。
 
-```
+`src/armor/single_detector.cpp` 负责单模型输出解析；`src/armor/armor_detector.cpp`
+输出兵种 `target_type` 与未知局部板号 `-1`；`tools/backend_bridge.cpp` 做无 MCU 回放联调。
+
+
+2026-11-21：`arm/color_marker.hpp`与`src/arm/color_marker.cpp`实现专用四色标记板像素检测与PnP；
+`src/arm/marker_sim_bridge.cpp`为文件/文本适配，`test/test_color_marker.cpp`覆盖正常/漏标/重复色/非法输入。
+不是YOLO通用抓取检测器；不读取仿真物体位姿，不做运动规划。
+
+```text
 .
-├── README.md                本仓定位、接口、上下游
-├── AGENTS.md                AI 协作规范
-├── plan.md                  开发计划与进度
-├── decision.md              关键工程决策日志
-├── tree.md                  本文件
-├── CODEOWNERS               Review 自动分派
-├── .diesel-layer             所属层与依赖边界（CI 校验）
-├── .gitignore
-├── CMakeLists.txt          PnP、双模型与调用链的构建、安装及单元测试
-├── package.xml             ROS 2 包声明
-├── include/diesel_vision_frontend/  检测结果类型、双模型、PnP、图案框配对与调用链接口
-│   ├── target_class.hpp     目标类别枚举 TargetClass
-│   ├── observation.hpp      前后端逐帧契约 Observation
-│   ├── detector.hpp         Detector 抽象接口
-│   ├── detector_registry.hpp 静态注册表 + 配置装配
-│   └── armor_detector.hpp   装甲板检测器（首个 Detector 实现）
-├── src/                   PnP、双模型、调用链、图案框配对与检测器注册表实现
-├── config/vision.conf    检测器装配配置（enabled + <名字>.<参数>）
-├── tools/camera_debug.cpp  可选海康 MVS 相机只读调试窗口（不发送控制）
-├── test/                  对应的离线单元测试
-└── .github/
-    └── workflows/
-        └── ci.yml           复制自组织 CI 模板
+├── include/diesel_vision_frontend/
+│   ├── armor/   装甲板结果、单模型检测、图案匹配、PnP与处理接口
+│   ├── arm/     机械臂完整相机位姿草案与校验接口
+│   └── common/  TargetClass、Observation（含装甲板颜色/规格）、Detector与注册表
+├── src/
+│   ├── armor/   装甲板实现；历史灯条几何仅供仿真适配
+│   ├── arm/     机械臂观测校验与色块识别（color_marker，仿真用）
+│   └── common/  检测器注册与配置装配
+├── test/        各模块独立无硬件测试
+├── config/      检测器配置
+├── tools/       可选相机调试入口
+├── CMakeLists.txt / package.xml
+├── README.md / plan.md / decision.md
+└── AGENTS.md / .diesel-layer / .github/
 ```
 
-> 当前正式图像入口连接双模型与四角 PnP；旧单模型 `detector.hpp/.cpp` 与 `test_detector.cpp` 已于 2026-11-14 移除，检测结果类型统一由 `armor_detection.hpp` 提供。双模型已完成真实 ONNX 离线推理，并共享预处理、并行执行两个独立 Session。HSV 仲裁、相机标定与实机验证仍待完成。
+2026-12-01：`armor/vehicle_plate_model.hpp` 与 `src/armor/vehicle_plate_model.cpp` 给出四板整车的纯几何
+（内法向 / 板心 / 四个角点 / 外法向）以及"由单块 PnP 板反推车心"；`test/test_vehicle_plate_model.cpp` 覆盖正推反推一致性；
+`tools/camera_debug.cpp` 据此在相机画面上叠加四块板。不是跟踪器或 EKF：不维护时序状态、不读后端目标；
+竖直向上按相机 -Y 假设，未接云台外参。
 
-> `sp_lightbar_geometry` 是历史仿真适配工具；正式相机链路直接用物理外轮廓四角做 PnP，不转换为灯条端点。
+2026-12-04：`common/detection_geometry.hpp` + `src/common/detection_geometry.cpp` 把 letterbox 几何
+（档案 `model.input_w/h` → scale / 内容尺寸 / 居中 pad）独立成纯函数；`DualDetector` 与
+`ArmorDetector` 都从这份几何取数，不再出现硬编码 640。`tools/vehicle_dry_run.cpp` 是只读的兵种
+dry-run 入口（不开相机、不下发控制），对离线帧可输出 17 位有效数字的角点/位姿供逐位对照。
 
-> 双模型接口附带可选 CPU ORT 线程配置和单帧阶段计时；`test/test_dual_detector.cpp` 可用本地 ONNX/图片夹具做离线分段基准，`test/test_pnp.cpp` 可选重复解算计时。
+## 包含路径与边界
 
-> 多目标抽象：`TargetClass` + `Detector` + `DetectorRegistry` + `Observation`。新增一类目标 = 一个实现文件 + 一行 `DIESEL_REGISTER_DETECTOR` + 一段 `config/vision.conf`；`test/test_detector_registry.cpp` 用假检测器覆盖注册、装配、重复注册与错误配置。`ArmorDetector` 是首个实现，内部仍是 `DualDetector` + `Solver`，无标定时只输出像素四角并把 `normal_valid` 置 false。
+2026-11-14：include与src同时按业务划分。公共包含路径是破坏性变更；仓内源码、测试和工具已同步，外部调用方需要同步修改。命名空间保持`diesel_vision_frontend`（机械臂类型同在根命名空间，**无 `::arm` 子命名空间**），库目标名称不变。不保留根目录旧路径转发头。
 
-> `DualDetector` 使用当前 Pose 标签契约 0=红、1=蓝；`test/test_dual_detector.cpp` 同时覆盖数字到颜色的映射。当前本地 ONNX 的名称元数据已修正，但换权重必须重新核对其类别表。
+PnP仍归前端；真实链路使用外轮廓四角，不转灯条端点。机械臂目前仅有位姿契约，不声称完成识别或抓取。
+
+2026-12-08：前端检测由双模型收敛为**单模型** `armor/single_detector.hpp`（一个 ONNX 出框+四角+颜色+兵种）；注册表 `armor` 检测器与 `tools/auto_aim.cpp`（步兵/重装纯 C++ 自动瞄准入口）、`tools/backend_bridge.cpp`（前后端联调）均走单模型。`dual_detector` 仅作历史对照保留。新增步兵/重装兵种档案 `config/vehicles/{infantry,heavy}.conf`（共用 MV-CS016 相机标定）。
 
 ## 记录约束
 
-MUST NOT 记录以下内容：
-
-- `build/`、`install/`、`log/`、`.git/` 等依赖与产物目录
-- 临时文件、缓存文件、日志文件
+不记录build/install/log/.git或缓存产物。

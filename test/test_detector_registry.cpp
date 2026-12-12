@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "diesel_vision_frontend/detector_registry.hpp"
+#include "diesel_vision_frontend/common/detector_registry.hpp"
 
 // 这个文件本身就是验收证据：新增一类目标 = 一个实现 + 一行注册 + 一段 config。
 namespace diesel_vision_frontend {
@@ -109,6 +109,14 @@ TEST(DetectorRegistryTest, ClassMismatchBetweenConfigAndRegistryIsRejected) {
   config.target_class = TargetClass::Armor;
   EXPECT_THROW(DetectorRegistry::instance().create(config),
                std::invalid_argument);
+}
+
+TEST(DetectorRegistryTest, ExplicitRegisterEntryIsIdempotent) {
+  // 静态链接 / 部分链接场景的兜底入口：调用一次即保证内置检测器已注册，
+  // 重复调用不得抛"重复注册"。
+  ensure_detectors_registered();
+  EXPECT_TRUE(DetectorRegistry::instance().contains("armor"));
+  EXPECT_NO_THROW(ensure_detectors_registered());
 }
 
 TEST(DetectorRegistryTest, MissingModelPathsFailAtAssemblyNotAtFirstFrame) {

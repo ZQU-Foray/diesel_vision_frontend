@@ -1,13 +1,25 @@
 #include <gtest/gtest.h>
+#include <opencv2/calib3d.hpp>
 #include <opencv2/imgcodecs.hpp>
 
+#include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <string>
+#include <vector>
 
-#include "diesel_vision_frontend/armor_detector.hpp"
+#include "diesel_vision_frontend/armor/armor_detector.hpp"
 
 namespace diesel_vision_frontend {
 namespace {
+
+/// 与 config/vehicles/heavy.conf 同口径：1440x1080 标定内参。
+cv::Mat calibration_matrix_1440x1080() {
+  return (cv::Mat_<double>(3, 3) << 1797.315527, 0.0, 726.771347, 0.0,
+          1797.554863, 524.882206, 0.0, 0.0, 1.0);
+}
+
+cv::Mat zero_distortion() { return cv::Mat::zeros(1, 5, CV_64F); }
 
 ArmorDetectorOptions fixture_options() {
   ArmorDetectorOptions options;
@@ -49,17 +61,148 @@ TEST(ArmorDetectorTest,
   const auto observations = detector.detect(bgr, 123456U);
   ASSERT_FALSE(observations.empty());
   EXPECT_EQ(detector.last_frame().armors.size(), observations.size());
-  for (const Observation &observation : observations) {
+  for (std::size_t i = 0; i < observations.size(); ++i) {
+    const Observation &observation = observations[i];
+    const ArmorDetection &detection = detector.last_frame().armors[i];
     EXPECT_EQ(observation.target_class, TargetClass::Armor);
     EXPECT_EQ(observation.stamp_ns, 123456U);
     EXPECT_EQ(observation.source,
               static_cast<std::uint8_t>(ObservationSource::OwnCamera));
     EXPECT_GE(observation.confidence, 0.0);
     EXPECT_LE(observation.confidence, 1.0);
+    ASSERT_TRUE(observation.armor_color.has_value());
+    ASSERT_TRUE(observation.armor_type.has_value());
+    EXPECT_EQ(*observation.armor_color, detection.color);
+    EXPECT_EQ(*observation.armor_type, detection.type);
     // 无标定时只保证像素四角，位置/法向必须显式标记无效
+    EXPECT_FALSE(observation.pose_valid);
     EXPECT_FALSE(observation.normal_valid);
     EXPECT_DOUBLE_EQ(observation.xyz_camera[2], 0.0);
   }
+}
+
+// 评审③（真 bug）：detect() 直接用构造期的 camera_matrix 建 Solver，完全不看
+// bgr_image.size()，降采样帧会把距离算错。这里先钉住纯缩放口径。
+TEST(ArmorDetectorTest, ScalesIntrinsicsToDownsampledFrame) {
+  const cv::Mat calib = calibration_matrix_1440x1080();
+  const detail::IntrinsicsFit fit =
+      detail::fit_camera_matrix(calib, 1440, 1080, 720, 540);
+  ASSERT_TRUE(fit.valid);
+  ASSERT_TRUE(fit.scaled);
+  EXPECT_TRUE(fit.resolution_known);
+  EXPECT_DOUBLE_EQ(fit.scale_x, 0.5);
+  EXPECT_DOUBLE_EQ(fit.scale_y, 0.5);
+  // fx/fy/cx/cy 全部减半，末行保持 [0,0,1]
+  EXPECT_DOUBLE_EQ(fit.camera_matrix.at<double>(0, 0), 1797.315527 * 0.5);
+  EXPECT_DOUBLE_EQ(fit.camera_matrix.at<double>(1, 1), 1797.554863 * 0.5);
+  EXPECT_DOUBLE_EQ(fit.camera_matrix.at<double>(0, 2), 726.771347 * 0.5);
+  EXPECT_DOUBLE_EQ(fit.camera_matrix.at<double>(1, 2), 524.882206 * 0.5);
+  EXPECT_DOUBLE_EQ(fit.camera_matrix.at<double>(0, 1), 0.0);
+  EXPECT_DOUBLE_EQ(fit.camera_matrix.at<double>(1, 0), 0.0);
+  EXPECT_DOUBLE_EQ(fit.camera_matrix.at<double>(2, 0), 0.0);
+  EXPECT_DOUBLE_EQ(fit.camera_matrix.at<double>(2, 1), 0.0);
+  EXPECT_DOUBLE_EQ(fit.camera_matrix.at<double>(2, 2), 1.0);
+}
+
+TEST(ArmorDetectorTest, KeepsIntrinsicsWhenFrameMatchesCalibration) {
+  const cv::Mat calib = calibration_matrix_1440x1080();
+  const detail::IntrinsicsFit fit =
+      detail::fit_camera_matrix(calib, 1440, 1080, 1440, 1080);
+  ASSERT_TRUE(fit.valid);
+  EXPECT_FALSE(fit.scaled); // 尺寸一致：零开销，直接用原内参
+  EXPECT_DOUBLE_EQ(fit.scale_x, 1.0);
+  EXPECT_DOUBLE_EQ(fit.scale_y, 1.0);
+  EXPECT_DOUBLE_EQ(fit.camera_matrix.at<double>(0, 0), 1797.315527);
+}
+
+// 标定分辨率未知时不许瞎猜比例：只如实报告 resolution_known=false。
+TEST(ArmorDetectorTest, UnknownCalibrationResolutionIsNotGuessed) {
+  const cv::Mat calib = calibration_matrix_1440x1080();
+  const detail::IntrinsicsFit fit =
+      detail::fit_camera_matrix(calib, 0, 0, 720, 540);
+  ASSERT_TRUE(fit.valid);
+  EXPECT_FALSE(fit.resolution_known);
+  EXPECT_FALSE(fit.scaled);
+  EXPECT_DOUBLE_EQ(fit.scale_x, 1.0);
+  EXPECT_DOUBLE_EQ(fit.scale_y, 1.0);
+  EXPECT_DOUBLE_EQ(fit.camera_matrix.at<double>(0, 0), 1797.315527);
+}
+
+TEST(ArmorDetectorTest, RejectsUnusableIntrinsicsOrFrame) {
+  const cv::Mat calib = calibration_matrix_1440x1080();
+  // 空帧尺寸
+  EXPECT_FALSE(detail::fit_camera_matrix(calib, 1440, 1080, 0, 540).valid);
+  EXPECT_FALSE(detail::fit_camera_matrix(calib, 1440, 1080, 720, 0).valid);
+  // 非 3x3
+  const cv::Mat bad_shape = cv::Mat::eye(4, 4, CV_64F);
+  EXPECT_FALSE(
+      detail::fit_camera_matrix(bad_shape, 1440, 1080, 720, 540).valid);
+  // fx 非有限
+  cv::Mat bad_fx = calibration_matrix_1440x1080();
+  bad_fx.at<double>(0, 0) = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(detail::fit_camera_matrix(bad_fx, 1440, 1080, 720, 540).valid);
+  // fx <= 0
+  cv::Mat zero_fx = calibration_matrix_1440x1080();
+  zero_fx.at<double>(0, 0) = 0.0;
+  EXPECT_FALSE(detail::fit_camera_matrix(zero_fx, 1440, 1080, 720, 540).valid);
+  // 空矩阵
+  EXPECT_FALSE(
+      detail::fit_camera_matrix(cv::Mat(), 1440, 1080, 720, 540).valid);
+}
+
+// 评审③的核心断言：同一块板在 1440x1080 与 720x540 两帧里解出的距离必须同量级。
+// 用缩放前的全分辨率内参去解半分辨率角点，距离会成倍放大——这正是原 bug。
+TEST(ArmorDetectorTest, ScaledIntrinsicsKeepSolvedDepth) {
+  const cv::Mat calib = calibration_matrix_1440x1080();
+  const cv::Mat distortion = zero_distortion();
+  const ArmorSize armor_size{0.135F, 0.125F};
+  const std::vector<cv::Point3f> object_points{
+      {-armor_size.width / 2.0F, armor_size.height / 2.0F, 0.0F},
+      {armor_size.width / 2.0F, armor_size.height / 2.0F, 0.0F},
+      {armor_size.width / 2.0F, -armor_size.height / 2.0F, 0.0F},
+      {-armor_size.width / 2.0F, -armor_size.height / 2.0F, 0.0F}};
+  // 3 m、轻微倾斜，避免正对相机的退化位姿
+  const cv::Vec3d rvec{0.05, -0.08, 0.02};
+  const cv::Vec3d tvec{0.02, -0.01, 3.0};
+  std::vector<cv::Point2f> full_corners;
+  cv::projectPoints(object_points, rvec, tvec, calib, distortion, full_corners);
+  ASSERT_EQ(full_corners.size(), 4U);
+  std::vector<cv::Point2f> half_corners;
+  half_corners.reserve(full_corners.size());
+  for (const cv::Point2f &point : full_corners)
+    half_corners.emplace_back(point.x * 0.5F, point.y * 0.5F);
+
+  const Camera2gimbal camera_to_gimbal{};
+  const Solver full_solver(calib, distortion, camera_to_gimbal);
+  const PnPResult full =
+      full_solver.solve(ArmorCorners{full_corners[0], full_corners[1],
+                                     full_corners[2], full_corners[3]},
+                        armor_size);
+  ASSERT_TRUE(full.success);
+  EXPECT_NEAR(full.tvec_in_camera[2], 3.0, 0.05);
+
+  const detail::IntrinsicsFit fit =
+      detail::fit_camera_matrix(calib, 1440, 1080, 720, 540);
+  ASSERT_TRUE(fit.valid);
+  ASSERT_TRUE(fit.scaled);
+  const Solver scaled_solver(fit.camera_matrix, distortion, camera_to_gimbal);
+  const PnPResult scaled =
+      scaled_solver.solve(ArmorCorners{half_corners[0], half_corners[1],
+                                       half_corners[2], half_corners[3]},
+                          armor_size);
+  ASSERT_TRUE(scaled.success);
+  // 缩放后与全分辨率解出的距离一致（同量级且几乎相同）
+  EXPECT_NEAR(scaled.tvec_in_camera[2], full.tvec_in_camera[2], 1e-3);
+  EXPECT_NEAR(scaled.tvec_in_camera[0], full.tvec_in_camera[0], 1e-3);
+  EXPECT_NEAR(scaled.tvec_in_camera[1], full.tvec_in_camera[1], 1e-3);
+
+  // 反例：拿未缩放的全分辨率内参去解 720x540 的角点 → 距离翻倍
+  const PnPResult wrong =
+      full_solver.solve(ArmorCorners{half_corners[0], half_corners[1],
+                                     half_corners[2], half_corners[3]},
+                        armor_size);
+  ASSERT_TRUE(wrong.success);
+  EXPECT_NEAR(wrong.tvec_in_camera[2], 2.0 * scaled.tvec_in_camera[2], 0.2);
 }
 
 TEST(ArmorDetectorTest, ConfigWithoutModelsFailsAtAssembly) {

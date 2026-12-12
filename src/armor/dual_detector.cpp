@@ -1,13 +1,22 @@
-#include "diesel_vision_frontend/dual_detector.hpp"
+#include "diesel_vision_frontend/armor/dual_detector.hpp"
 
 #include <onnxruntime_cxx_api.h>
 #include <opencv2/imgproc.hpp>
+
+// 旧链路实现单元：本 TU 必须引用自身已标 [[deprecated]] 的类型
+// （DualDetector / ArmorObservation / VisionFrameResult），此处在**本文件**内
+// 压掉 -Wdeprecated-declarations，不全局关闭告警。
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <future>
+#include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -23,7 +32,6 @@ ArmorColor pose_class_to_armor_color(int class_id) {
 
 namespace {
 
-constexpr int kSide = 640;
 constexpr float kConfidence = 0.25F;
 constexpr float kNmsIou = 0.5F;
 using Clock = std::chrono::steady_clock;
@@ -72,24 +80,26 @@ std::vector<Candidate> suppress(std::vector<Candidate> candidates) {
   return kept;
 }
 
-std::vector<float> prepare(const cv::Mat &bgr, float &scale, int side) {
-  scale = std::min(static_cast<float>(side) / bgr.cols,
-                   static_cast<float>(side) / bgr.rows);
-  cv::Mat resized, rgb;
-  cv::resize(bgr, resized,
-             cv::Size(cvRound(bgr.cols * scale), cvRound(bgr.rows * scale)));
-  cv::Mat canvas(side, side, CV_8UC3, cv::Scalar(114, 114, 114));
-  resized.copyTo(canvas(cv::Rect(0, 0, resized.cols, resized.rows)));
+/// 预处理：按档案几何缩放到 content_w×content_h，居中放进画布，再归一化。
+/// 画布尺寸由权重张量决定（>= 档案 model.input_*）；多出来的行列保持 114 灰。
+std::vector<float> prepare(const cv::Mat &bgr, const LetterboxPlan &plan,
+                           int canvas_w, int canvas_h) {
+  cv::Mat resized;
+  cv::resize(bgr, resized, cv::Size(plan.content_w, plan.content_h));
+  cv::Mat canvas(canvas_h, canvas_w, CV_8UC3, cv::Scalar(114, 114, 114));
+  resized.copyTo(
+      canvas(cv::Rect(plan.pad_x, plan.pad_y, resized.cols, resized.rows)));
+  cv::Mat rgb;
   cv::cvtColor(canvas, rgb, cv::COLOR_BGR2RGB);
-  std::vector<float> tensor(static_cast<std::size_t>(3) * side * side);
-  const std::size_t plane = static_cast<std::size_t>(side) * side;
+  std::vector<float> tensor(static_cast<std::size_t>(3) * canvas_w * canvas_h);
+  const std::size_t plane = static_cast<std::size_t>(canvas_w) * canvas_h;
   float *red = tensor.data();
   float *green = red + plane;
   float *blue = green + plane;
-  for (int y = 0; y < side; ++y) {
+  for (int y = 0; y < canvas_h; ++y) {
     const auto *row = rgb.ptr<cv::Vec3b>(y);
-    const std::size_t offset = static_cast<std::size_t>(y) * side;
-    for (int x = 0; x < side; ++x) {
+    const std::size_t offset = static_cast<std::size_t>(y) * canvas_w;
+    for (int x = 0; x < canvas_w; ++x) {
       red[offset + x] = row[x][0] / 255.0F;
       green[offset + x] = row[x][1] / 255.0F;
       blue[offset + x] = row[x][2] / 255.0F;
@@ -108,10 +118,11 @@ public:
     double postprocess_ms = 0.0;
   };
 
-  Model(const std::string &path, int rows, int intra_op_threads, int side)
+  Model(const std::string &path, int rows, int intra_op_threads,
+        const LetterboxGeometry &geometry, const char *label)
       : env_(ORT_LOGGING_LEVEL_WARNING, "diesel_dual_detector"),
         session_(env_, path.c_str(), session_options(intra_op_threads)),
-        rows_(rows), side_(side) {
+        rows_(rows), label_(label) {
     if (session_.GetInputCount() != 1 || session_.GetOutputCount() != 1)
       throw std::runtime_error("DualDetector expects one input and one output");
     Ort::AllocatorWithDefaultOptions allocator;
@@ -122,17 +133,42 @@ public:
     const auto output_type = session_.GetOutputTypeInfo(0);
     const auto input = input_type.GetTensorTypeAndShapeInfo();
     const auto output = output_type.GetTensorTypeAndShapeInfo();
+    const auto input_shape = input.GetShape();
     const auto shape = output.GetShape();
     if (input.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
-        input.GetShape() != std::vector<int64_t>({1, 3, side_, side_}) ||
-        output.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+        input_shape.size() != 4 || input_shape[0] != 1 || input_shape[1] != 3 ||
+        input_shape[2] <= 0 || input_shape[3] <= 0) {
+      throw std::runtime_error("DualDetector model tensor contract mismatch");
+    }
+    canvas_h_ = static_cast<int>(input_shape[2]);
+    canvas_w_ = static_cast<int>(input_shape[3]);
+    if (output.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
         shape.size() != 3 || shape[0] != 1 || shape[1] != rows_ ||
         shape[2] <= 0)
       throw std::runtime_error("DualDetector model tensor contract mismatch");
+    // 档案的 letterbox 输入区域必须放得进权重画布，否则就是拿错权重/档案。
+    if (geometry.input_w > canvas_w_ || geometry.input_h > canvas_h_) {
+      std::ostringstream out;
+      out << "DualDetector " << label_ << " letterbox input "
+          << geometry.input_w << "x" << geometry.input_h << " 放不进权重画布 "
+          << canvas_w_ << "x" << canvas_h_
+          << "（核对 model.input_w/h 或换成匹配的权重）";
+      throw std::invalid_argument(out.str());
+    }
+    if (geometry.input_w != canvas_w_ || geometry.input_h != canvas_h_) {
+      std::cerr << "[detect][WARN] " << label_ << " 权重画布 " << canvas_w_
+                << "x" << canvas_h_ << " 与档案 model.input "
+                << geometry.input_w << "x" << geometry.input_h
+                << " 不一致：letterbox 内容按档案放置，多出的行列仍为 114 "
+                   "填充；换匹配权重后自动一致\n";
+    }
   }
 
-  Output run(std::vector<float> &input, float scale) {
-    const std::array<int64_t, 4> input_shape{1, 3, side_, side_};
+  int canvas_width() const { return canvas_w_; }
+  int canvas_height() const { return canvas_h_; }
+
+  Output run(std::vector<float> &input, const LetterboxPlan &plan) {
+    const std::array<int64_t, 4> input_shape{1, 3, canvas_h_, canvas_w_};
     auto memory =
         Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     auto tensor =
@@ -159,6 +195,9 @@ public:
     const auto at = [&](int row, int64_t col) {
       return data[row * count + col];
     };
+    // 去 letterbox：先减档案几何的 padding 再除 scale（pad=0
+    // 时与旧实现逐位相同）。
+    const float scale = static_cast<float>(plan.scale);
     std::vector<Candidate> candidates;
     for (int64_t i = 0; i < count; ++i) {
       const float a = at(4, i), b = at(5, i);
@@ -171,8 +210,8 @@ public:
           !std::isfinite(h) || w <= 0 || h <= 0)
         continue;
       Candidate candidate;
-      candidate.box = {(cx - w / 2) / scale, (cy - h / 2) / scale, w / scale,
-                       h / scale};
+      candidate.box = {plan.to_image_x(cx - w / 2), plan.to_image_y(cy - h / 2),
+                       w / scale, h / scale};
       candidate.score = score;
       candidate.cls = cls;
       if (rows_ == 18) {
@@ -183,7 +222,7 @@ public:
           if (!std::isfinite(x) || !std::isfinite(y) ||
               !std::isfinite(candidate.visibility[k]))
             valid_points = false;
-          candidate.points[k] = {x / scale, y / scale};
+          candidate.points[k] = {plan.to_image_x(x), plan.to_image_y(y)};
         }
         if (!valid_points)
           continue;
@@ -199,21 +238,37 @@ private:
   Ort::Session session_;
   int rows_;
   std::string input_name_, output_name_;
-  int side_;
+  int canvas_w_ = 0;
+  int canvas_h_ = 0;
+  std::string label_;
 };
+
+DualDetector::DualDetector(const DualDetectorOptions &options)
+    : pose_(std::make_unique<Model>(options.pose_model, 18,
+                                    options.intra_op_threads,
+                                    options.pose_geometry, "pose")),
+      pattern_(std::make_unique<Model>(options.pattern_model, 6,
+                                       options.intra_op_threads,
+                                       options.pattern_geometry, "pattern")),
+      pose_geometry_(options.pose_geometry),
+      pattern_geometry_(options.pattern_geometry) {
+  if (!pose_geometry_.valid() || !pattern_geometry_.valid())
+    throw std::invalid_argument("DualDetector input sides must be positive");
+}
 
 DualDetector::DualDetector(const std::string &color_pose_model,
                            const std::string &pattern_model,
                            int intra_op_threads, int pose_side,
                            int pattern_side)
-    : pose_(std::make_unique<Model>(color_pose_model, 18, intra_op_threads,
-                                    pose_side)),
-      pattern_(std::make_unique<Model>(pattern_model, 6, intra_op_threads,
-                                       pattern_side)),
-      pose_side_(pose_side), pattern_side_(pattern_side) {
-  if (pose_side <= 0 || pattern_side <= 0)
-    throw std::invalid_argument("DualDetector input sides must be positive");
-}
+    : DualDetector([&] {
+        DualDetectorOptions options;
+        options.pose_model = color_pose_model;
+        options.pattern_model = pattern_model;
+        options.intra_op_threads = intra_op_threads;
+        options.pose_geometry = legacy_letterbox(pose_side);
+        options.pattern_geometry = legacy_letterbox(pattern_side);
+        return options;
+      }()) {}
 
 DualDetector::~DualDetector() = default;
 
@@ -222,28 +277,59 @@ DualDetector::Frame DualDetector::detect(const cv::Mat &bgr_image) {
   if (bgr_image.empty() || bgr_image.type() != CV_8UC3)
     throw std::invalid_argument(
         "DualDetector requires a nonempty CV_8UC3 BGR image");
-  // 两个模型输入边长相同才共用一次预处理；不同则各自预处理（多约 1-2ms）
-  // 两次输出都按各自 scale 映射回原图像素坐标，配对契约不受影响。
-  const bool share_preprocess = pose_side_ == pattern_side_;
-  float scale = 0.0F;
+  const LetterboxPlan pose_plan =
+      pose_geometry_.resolve(bgr_image.cols, bgr_image.rows);
+  const LetterboxPlan pattern_plan =
+      pattern_geometry_.resolve(bgr_image.cols, bgr_image.rows);
+  if (!(pose_plan.scale > 0.0) || !(pattern_plan.scale > 0.0))
+    throw std::invalid_argument("DualDetector letterbox scale is degenerate");
+  if (!plan_logged_) {
+    plan_logged_ = true;
+    std::cerr << "[detect] frame " << bgr_image.cols << "x" << bgr_image.rows
+              << " pose " << pose_plan.describe()
+              << " canvas=" << pose_->canvas_width() << "x"
+              << pose_->canvas_height();
+    if (pose_plan != pattern_plan ||
+        pose_->canvas_width() != pattern_->canvas_width())
+      std::cerr << " pattern " << pattern_plan.describe()
+                << " canvas=" << pattern_->canvas_width() << "x"
+                << pattern_->canvas_height();
+    std::cerr << "\n";
+  }
+  if (pose_plan.pad_x + pose_plan.content_w > pose_->canvas_width() ||
+      pose_plan.pad_y + pose_plan.content_h > pose_->canvas_height() ||
+      pattern_plan.pad_x + pattern_plan.content_w > pattern_->canvas_width() ||
+      pattern_plan.pad_y + pattern_plan.content_h > pattern_->canvas_height())
+    throw std::invalid_argument(
+        "DualDetector letterbox content does not fit the model canvas");
+  // 两个模型几何相同（含画布）才共用一次预处理；不同则各自预处理（多约 1-2ms）
+  // 两次输出都按各自 scale/pad 映射回原图像素坐标，配对契约不受影响。
+  const bool share_preprocess =
+      pose_plan == pattern_plan &&
+      pose_->canvas_width() == pattern_->canvas_width() &&
+      pose_->canvas_height() == pattern_->canvas_height();
   std::vector<float> input;
   std::vector<float> pattern_input;
-  float pattern_scale = 0.0F;
   if (share_preprocess) {
-    input = prepare(bgr_image, scale, pose_side_);
+    input = prepare(bgr_image, pose_plan, pose_->canvas_width(),
+                    pose_->canvas_height());
   } else {
-    input = prepare(bgr_image, scale, pose_side_);
-    pattern_input = prepare(bgr_image, pattern_scale, pattern_side_);
+    input = prepare(bgr_image, pose_plan, pose_->canvas_width(),
+                    pose_->canvas_height());
+    pattern_input = prepare(bgr_image, pattern_plan, pattern_->canvas_width(),
+                            pattern_->canvas_height());
   }
-  const float &run_scale = share_preprocess ? scale : pattern_scale;
   DualDetector::Frame frame;
+  frame.pose_plan = pose_plan;
+  frame.pattern_plan = pattern_plan;
   frame.timing.preprocess_ms = elapsed_ms(started);
   // 两个独立 Session 可并行推理。input 在两个任务完成前保持有效；
   // future.get() 还会把模型异常带回调用线程，避免静默丢帧。
   auto pattern_task = std::async(std::launch::async, [&] {
-    return pattern_->run(share_preprocess ? input : pattern_input, run_scale);
+    return pattern_->run(share_preprocess ? input : pattern_input,
+                         pattern_plan);
   });
-  const auto pose_output = pose_->run(input, scale);
+  const auto pose_output = pose_->run(input, pose_plan);
   const auto pattern_output = pattern_task.get();
   const auto &poses = pose_output.candidates;
   const auto &patterns = pattern_output.candidates;

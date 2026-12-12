@@ -9,8 +9,8 @@
 #include <string_view>
 #include <vector>
 
-#include "diesel_vision_frontend/detector.hpp"
-#include "diesel_vision_frontend/target_class.hpp"
+#include "diesel_vision_frontend/common/detector.hpp"
+#include "diesel_vision_frontend/common/target_class.hpp"
 
 namespace diesel_vision_frontend {
 
@@ -51,6 +51,18 @@ private:
   };
   std::map<std::string, Entry, std::less<>> entries_;
 };
+
+/// 显式初始化所有内置检测器。
+///
+/// 静态链接 / 部分链接场景下，注册 TU 可能因为"没有外部引用"被链接器丢弃，
+/// 导致注册表为空。入口（main、测试、装配根）在非共享库场景调用本函数即可：
+/// 它引用各注册 TU 的符号，保证实现被拉进链接；重复调用是幂等的。
+/// 共享库/插件加载路径不需要调用——静态初始化会自动注册，行为不变。
+void ensure_detectors_registered();
+
+/// 各检测器实现 TU 暴露的注册入口（由实现定义）。新检测器请照此提供
+/// `register_<name>_detector()` 并加进 ensure_detectors_registered()。
+void register_armor_detector();
 
 /// 最小配置格式（不引入 YAML 依赖）：
 ///
