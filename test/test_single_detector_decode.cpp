@@ -21,6 +21,35 @@ void set_row(std::vector<float> &data, int count, int row, int index,
   data[static_cast<std::size_t>(row) * count + index] = value;
 }
 
+/// 四角可见度（ch10/13/16/19）：绝大多数用例只关心颜色/兵种/框，不显式
+/// 给 vis 就会吃到「vis=0 → 丢候选」的默认拒绝。
+void set_visible_corners(std::vector<float> &data, int count, int index,
+                         float vis = 1.0F) {
+  for (int k = 0; k < 4; ++k)
+    set_row(data, count, 10 + 3 * k, index, vis);
+}
+
+/// 一条完全合法的候选：框 100x50 @ (150,125)、红 0.9 + 哨兵 0.9、四角可见。
+void set_valid_candidate(std::vector<float> &data, int count, int index) {
+  set_row(data, count, 0, index, 150.0F); // cx
+  set_row(data, count, 1, index, 125.0F); // cy
+  set_row(data, count, 2, index, 100.0F); // w
+  set_row(data, count, 3, index, 50.0F);  // h
+  set_row(data, count, 4, index, 0.90F);  // 红
+  set_row(data, count, 5, index, 0.10F);  // 蓝
+  set_row(data, count, 6, index, 0.90F);  // 哨兵
+  set_row(data, count, 7, index, 0.20F);  // 步兵
+  set_row(data, count, 8, index, 100.0F);
+  set_row(data, count, 9, index, 100.0F);
+  set_row(data, count, 11, index, 200.0F);
+  set_row(data, count, 12, index, 100.0F);
+  set_row(data, count, 14, index, 200.0F);
+  set_row(data, count, 15, index, 150.0F);
+  set_row(data, count, 17, index, 100.0F);
+  set_row(data, count, 18, index, 150.0F);
+  set_visible_corners(data, count, index);
+}
+
 } // namespace
 
 TEST(SingleDetectorDecode, DecodesColorKindCorners) {
@@ -55,8 +84,9 @@ TEST(SingleDetectorDecode, DecodesColorKindCorners) {
   set_row(data, count, 6, 1, 0.10F);
   set_row(data, count, 7, 1, 0.10F);
 
-  // 第 2 行：与第 0 行重叠，NMS 后只剩一个
-  for (int row = 0; row < 8; ++row)
+  // 第 2 行：与第 0 行完全重叠（复制全部 20 行，含 vis），NMS 后只剩一个。
+  // 整行复制是刻意的：否则 vis 全 0 会先被可见度筛掉，NMS 就没被覆盖到。
+  for (int row = 0; row < 20; ++row)
     set_row(data, count, row, 2, data[row * count + 0]);
 
   const auto armors = fe::detail::decode_pose_output(
@@ -139,6 +169,7 @@ TEST(SingleDetectorDecode, RejectsBadBox) {
   set_row(data, count, 1, 0, 125.0F);
   set_row(data, count, 2, 0, -10.0F); // 负宽：坏框
   set_row(data, count, 3, 0, 50.0F);
+  set_visible_corners(data, count, 0);
   const auto armors = fe::detail::decode_pose_output(
       data.data(), 20, count, true, 0.5, 0, 0, 0.25F, 0.5F);
   EXPECT_TRUE(armors.empty());
@@ -195,6 +226,7 @@ TEST(SingleDetectorDecode, RejectsNonFiniteCorner) {
   set_row(data, count, 12, 0, 100.0F);
   set_row(data, count, 14, 0, 200.0F);
   set_row(data, count, 15, 0, 150.0F);
+  set_visible_corners(data, count, 0); // 可见度全部达标，唯一拒绝理由是 NaN
   set_row(data, count, 17, 0, nan);
   set_row(data, count, 18, 0, 150.0F);
   EXPECT_TRUE(fe::detail::decode_pose_output(data.data(), 20, count, true, 1.0,
@@ -203,6 +235,37 @@ TEST(SingleDetectorDecode, RejectsNonFiniteCorner) {
   // 换 y = +Inf 同样拒绝
   set_row(data, count, 17, 0, 100.0F);
   set_row(data, count, 18, 0, inf);
+  EXPECT_TRUE(fe::detail::decode_pose_output(data.data(), 20, count, true, 1.0,
+                                             0, 0, 0.25F, 0.5F)
+                  .empty());
+}
+
+// 评审④：输出契约是 4x(x, y, vis)，之前只读 x/y，第 3 个值 vis 整条被忽略，
+// 遮挡角点照样进 Observation → PnP。现在任一 vis < 0.5 就丢候选。
+TEST(SingleDetectorDecode, RejectsCandidateWithOccludedCorner) {
+  const int count = 1;
+  auto data = make_channel_first(count);
+  set_valid_candidate(data, count, 0);
+  // 第三个角点（右下）被遮挡：vis=0.4 < 0.5
+  set_row(data, count, 16, 0, 0.4F);
+  EXPECT_TRUE(fe::detail::decode_pose_output(data.data(), 20, count, true, 1.0,
+                                             0, 0, 0.25F, 0.5F)
+                  .empty());
+  // 阈值线本身保留（0.5 不满足 < 0.5），口径钉死
+  set_row(data, count, 16, 0, 0.5F);
+  EXPECT_EQ(fe::detail::decode_pose_output(data.data(), 20, count, true, 1.0, 0,
+                                           0, 0.25F, 0.5F)
+                .size(),
+            1U);
+  // 四个角点都 0.9：保留
+  set_visible_corners(data, count, 0, 0.9F);
+  EXPECT_EQ(fe::detail::decode_pose_output(data.data(), 20, count, true, 1.0, 0,
+                                           0, 0.25F, 0.5F)
+                .size(),
+            1U);
+  // vis 是 NaN：不可信，同样丢
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  set_row(data, count, 13, 0, nan);
   EXPECT_TRUE(fe::detail::decode_pose_output(data.data(), 20, count, true, 1.0,
                                              0, 0, 0.25F, 0.5F)
                   .empty());
@@ -219,6 +282,7 @@ TEST(SingleDetectorDecode, AmbiguousColorIsUnknown) {
   set_row(data, count, 5, 0, 0.45F); // 蓝：差 0.05 < 0.15
   set_row(data, count, 6, 0, 0.80F); // 哨兵
   set_row(data, count, 7, 0, 0.20F); // 步兵
+  set_visible_corners(data, count, 0);
   const auto armors = fe::detail::decode_pose_output(
       data.data(), 20, count, true, 0.5, 0, 0, 0.30F, 0.5F, 0.15F, true);
   ASSERT_EQ(armors.size(), 1U);
@@ -233,6 +297,7 @@ TEST(SingleDetectorDecode, HighScoreColorRemainsUnknownByDefault) {
   set_row(data, 1, 3, 0, 50.0F);
   set_row(data, 1, 4, 0, 0.95F); // 红
   set_row(data, 1, 6, 0, 0.95F); // 哨兵
+  set_visible_corners(data, 1, 0);
   const auto armors = fe::detail::decode_pose_output(data.data(), 20, 1, true,
                                                      1.0, 0, 0, 0.30F, 0.5F);
   ASSERT_EQ(armors.size(), 1U);

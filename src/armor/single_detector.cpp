@@ -30,6 +30,11 @@ struct Candidate {
   std::array<cv::Point2f, 4> corners{};
 };
 
+/// 角点可见度阈值：沿用旧双模型链路的既有口径——dual_detector.cpp 里
+/// 「任一 vis < 0.5 就整块丢弃」；侧板/出画面/被遮挡时角点会被盖住，硬送
+/// PnP 会把位姿带偏。当前不做遮挡降级策略，先按不可信整体拒绝。
+constexpr float kMinKeypointVisibility = 0.5F;
+
 float overlap(const cv::Rect2f &a, const cv::Rect2f &b) {
   const float area = (a & b).area();
   const float total = a.area() + b.area() - area;
@@ -148,19 +153,24 @@ decode_pose_output(const float *data, int rows, int count, bool channel_first,
     if (!std::isfinite(cx) || !std::isfinite(cy) || !(w > 0.0F) || !(h > 0.0F))
       continue;
     candidate.box = cv::Rect2f(cx - w / 2.0F, cy - h / 2.0F, w, h);
-    // 角点也要逐个查有限性：NaN/Inf 坐标一旦进 Observation.corners，下游 PnP
-    // 与跟踪都会拿到脏数据；按非法候选整体拒绝，不 clamp、不置 0。
-    bool corners_finite = true;
+    // 每个关键点三通道 (x, y, vis)：
+    //   * x/y 逐个查有限性——NaN/Inf 坐标一旦进 Observation.corners，下游 PnP
+    //     与跟踪都会拿到脏数据，按非法候选整体拒绝，不 clamp、不置 0；
+    //   * vis 是训练侧给的可见度，之前整条被忽略，遮挡角点照样送 PnP；现在
+    //     任一 vis < kMinKeypointVisibility 即丢候选（vis 非有限同样丢）。
+    bool corners_usable = true;
     for (int k = 0; k < 4; ++k) {
       const float x = static_cast<float>((at(8 + 3 * k, i) - pad_x) / scale);
       const float y = static_cast<float>((at(9 + 3 * k, i) - pad_y) / scale);
-      if (!std::isfinite(x) || !std::isfinite(y)) {
-        corners_finite = false;
+      const float vis = at(10 + 3 * k, i);
+      if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(vis) ||
+          vis < kMinKeypointVisibility) {
+        corners_usable = false;
         break;
       }
       candidate.corners[k] = cv::Point2f(x, y);
     }
-    if (!corners_finite)
+    if (!corners_usable)
       continue;
     candidates.push_back(candidate);
   }
