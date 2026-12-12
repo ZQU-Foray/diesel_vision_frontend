@@ -3,6 +3,13 @@
 #include "diesel_vision_frontend/armor/pnp_solver.hpp"
 // 调用层 调用 detect 和 pnp
 
+// 旧链路实现单元：本 TU 必须引用自身已标 [[deprecated]] 的类型
+// （DualDetector / ArmorObservation / VisionFrameResult），此处在**本文件**内
+// 压掉 -Wdeprecated-declarations，不全局关闭告警。
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 namespace diesel_vision_frontend {
 
 VisionFrameResult

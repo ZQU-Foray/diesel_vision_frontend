@@ -111,6 +111,14 @@ TEST(DetectorRegistryTest, ClassMismatchBetweenConfigAndRegistryIsRejected) {
                std::invalid_argument);
 }
 
+TEST(DetectorRegistryTest, ExplicitRegisterEntryIsIdempotent) {
+  // 静态链接 / 部分链接场景的兜底入口：调用一次即保证内置检测器已注册，
+  // 重复调用不得抛"重复注册"。
+  ensure_detectors_registered();
+  EXPECT_TRUE(DetectorRegistry::instance().contains("armor"));
+  EXPECT_NO_THROW(ensure_detectors_registered());
+}
+
 TEST(DetectorRegistryTest, MissingModelPathsFailAtAssemblyNotAtFirstFrame) {
   DetectorConfig config;
   config.name = "armor";

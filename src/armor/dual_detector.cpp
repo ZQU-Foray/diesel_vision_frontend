@@ -3,6 +3,13 @@
 #include <onnxruntime_cxx_api.h>
 #include <opencv2/imgproc.hpp>
 
+// 旧链路实现单元：本 TU 必须引用自身已标 [[deprecated]] 的类型
+// （DualDetector / ArmorObservation / VisionFrameResult），此处在**本文件**内
+// 压掉 -Wdeprecated-declarations，不全局关闭告警。
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <chrono>

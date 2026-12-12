@@ -2,17 +2,28 @@
 
 #include <gtest/gtest.h>
 
+#include <unistd.h>
+
 #include <cstdlib>
+#include <ctime>
+#include <filesystem>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace {
 
+using diesel_vision_frontend::choose_vehicle_dir;
 using diesel_vision_frontend::ExtrinsicsOrigin;
+using diesel_vision_frontend::install_vehicle_dir_from_library;
 using diesel_vision_frontend::IntrinsicsOrigin;
 using diesel_vision_frontend::load_vehicle_profile;
 using diesel_vision_frontend::load_vehicle_profile_from_file;
+using diesel_vision_frontend::vehicle_profile_dir;
 using diesel_vision_frontend::vehicle_profile_path;
+using diesel_vision_frontend::VehicleDirCandidate;
+using diesel_vision_frontend::VehicleDirResolution;
+using diesel_vision_frontend::VehicleDirSource;
 using diesel_vision_frontend::VehicleProfileError;
 
 /// 临时改 FORAY_VEHICLE_DIR，析构时恢复；避免测试之间互相污染。
@@ -293,6 +304,104 @@ TEST(VehicleProfile, BothExtrinsicsSourcesAreRejected) {
     EXPECT_NE(message.find("外参来源冲突"), std::string::npos) << message;
     EXPECT_NE(message.find("extrinsics.rvec"), std::string::npos) << message;
   }
+}
+
+// ---- 档案目录解析（H3）：纯函数 + 四级解析顺序 ----
+namespace {
+
+/// 生成一个唯一的临时目录，析构时删除；用于"存在/不存在"的候选判定。
+class ScopedTempDir {
+public:
+  explicit ScopedTempDir(const std::string &tag) {
+    const std::string unique =
+        tag + "_" + std::to_string(::getpid()) + "_" +
+        std::to_string(static_cast<unsigned long long>(::time(nullptr)));
+    path_ = (std::filesystem::temp_directory_path() / unique).string();
+    std::filesystem::create_directories(path_);
+  }
+  ~ScopedTempDir() {
+    std::error_code code;
+    std::filesystem::remove_all(path_, code);
+  }
+  ScopedTempDir(const ScopedTempDir &) = delete;
+  ScopedTempDir &operator=(const ScopedTempDir &) = delete;
+  const std::string &path() const { return path_; }
+
+private:
+  std::string path_;
+};
+
+} // namespace
+
+TEST(VehicleProfileDirResolutionTest, FirstExistingCandidateWinsInOrder) {
+  ScopedTempDir install_dir("vr_install");
+  ScopedTempDir source_dir("vr_source");
+  const std::string missing = install_dir.path() + "/definitely_missing";
+  const std::vector<VehicleDirCandidate> candidates{
+      {missing, VehicleDirSource::InstallShare},
+      {install_dir.path(), VehicleDirSource::InstallShare},
+      {source_dir.path(), VehicleDirSource::SourceTree}};
+  const VehicleDirResolution resolved = choose_vehicle_dir(candidates);
+  EXPECT_EQ(resolved.dir, install_dir.path());
+  EXPECT_EQ(resolved.source, VehicleDirSource::InstallShare);
+  // 未命中的候选也要出现在 attempts 里，便于报错排查
+  ASSERT_EQ(resolved.attempts.size(), 2U);
+  EXPECT_EQ(resolved.attempts[0], missing);
+  EXPECT_EQ(resolved.attempts[1], install_dir.path());
+}
+
+TEST(VehicleProfileDirResolutionTest,
+     MissingCandidatesRaiseWithEveryAttemptListed) {
+  const std::string first = "/nonexistent/diesel/vehicles_a";
+  const std::string second = "/nonexistent/diesel/vehicles_b";
+  try {
+    const VehicleDirResolution resolved =
+        choose_vehicle_dir({{first, VehicleDirSource::InstallShare},
+                            {second, VehicleDirSource::SourceTree}});
+    FAIL() << "应报错，实际返回 " << resolved.dir;
+  } catch (const VehicleProfileError &error) {
+    const std::string message = error.what();
+    EXPECT_NE(message.find(first), std::string::npos) << message;
+    EXPECT_NE(message.find(second), std::string::npos) << message;
+  }
+}
+
+TEST(VehicleProfileDirResolutionTest, EmptyCandidatesAreSkippedNotCounted) {
+  ScopedTempDir source_dir("vr_empty");
+  const VehicleDirResolution resolved =
+      choose_vehicle_dir({{"", VehicleDirSource::InstallShare},
+                          {source_dir.path(), VehicleDirSource::SourceTree}});
+  EXPECT_EQ(resolved.dir, source_dir.path());
+  EXPECT_EQ(resolved.source, VehicleDirSource::SourceTree);
+  ASSERT_EQ(resolved.attempts.size(), 1U);
+}
+
+TEST(VehicleProfileDirResolutionTest, InstallDirIsDerivedFromRealLibraryPath) {
+  EXPECT_EQ(install_vehicle_dir_from_library(
+                "/opt/ws/install/lib/libdiesel_vision_frontend.so"),
+            "/opt/ws/install/share/diesel_vision_frontend/config/vehicles");
+  // 相对/无父目录/空路径一律视为推导失败，返回空串（调用方按未命中处理）
+  EXPECT_TRUE(install_vehicle_dir_from_library("").empty());
+  EXPECT_TRUE(
+      install_vehicle_dir_from_library("libdiesel_vision_frontend.so").empty());
+}
+
+TEST(VehicleProfileDirResolutionTest,
+     EnvironmentVariableStillOverridesEverything) {
+  ScopedTempDir env_dir("vr_env");
+  ScopedVehicleDir scoped(env_dir.path());
+  EXPECT_EQ(vehicle_profile_dir(), env_dir.path());
+}
+
+TEST(VehicleProfileDirResolutionTest,
+     DefaultResolutionPointsAtReadableProfile) {
+  ScopedVehicleDir scoped(""); // 清空覆盖，走安装期/源码树解析
+  const std::string dir = vehicle_profile_dir();
+  EXPECT_TRUE(std::filesystem::is_directory(dir)) << dir;
+  EXPECT_NE(vehicle_profile_path("standard3").empty(), true);
+  EXPECT_TRUE(
+      std::filesystem::is_regular_file(vehicle_profile_path("standard3")))
+      << vehicle_profile_path("standard3");
 }
 
 } // namespace

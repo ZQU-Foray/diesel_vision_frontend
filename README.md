@@ -47,7 +47,35 @@ src/
 
 当前 Pose 训练标签契约为 **0=红、1=蓝**（图案模型类别另行定义）。2026-11-08 已纠正本地训练配置、当前 `best.pt`/`best.onnx` 的类别名称和 `DualDetector` 的数字→颜色映射；换用其他 Pose 权重前必须核对该权重自身的标签数字约定，不能仅凭显示名称推断。
 
-正式装甲板入口使用 `SingleDetector` 和 `Solver`；`DualDetector` 为历史对照。`sp_lightbar_geometry` 仅是历史仿真适配工具，真实链路不使用灯条端点。海康相机调试工具只采图、检测并可选显示相机系 PnP；实机外参与时间对齐仍需验收。
+## 唯一公开入口与迁移（2026-12-12）
+
+**唯一公开入口**：`SingleDetector`（检测）+ `Solver`（PnP）+ `Observation`（逐帧契约）。
+新代码只依赖这三样。
+
+历史双模型链路（`DualDetector`、`ArmorPipeline`、`ArmorObservation`、`VisionFrameResult`、
+`process_armor_solver/frame`）已标注 `[[deprecated("use SingleDetector + Solver + Observation")]]`：
+
+- **保留不删**：图案模型对照实验与历史调试工具仍在用，删掉会断掉迁移期证据；
+- **新代码引入即编译告警**（`-Wdeprecated-declarations`），CI 与本地都能看到；
+- 告警抑制只发生在旧链路自身的实现 TU（文件内 `#pragma`）与两个旧链路测试目标
+  （`-Wno-deprecated-declarations`），没有全局关闭。
+
+`sp_lightbar_geometry` 仅是历史仿真适配工具，真实链路不使用灯条端点。海康相机调试工具只采图、检测并可选显示相机系 PnP；实机外参与时间对齐仍需验收。
+
+### 单模型输出契约（解耦头，非联合四类）
+
+模型输出 `[1, 20, N]`，每列 = 4 个框参数 + 4 个类别分 + 4×3 关键点：
+
+| 通道 | 含义 |
+|---|---|
+| ch4 / ch5 | **颜色分支**：红 / 蓝 |
+| ch6 / ch7 | **兵种分支**：哨兵 / 步兵 |
+
+- 颜色与兵种**各自 argmax**，不是四个通道联合 argmax（联合 argmax 会把红步兵判成哨兵）；
+- 候选置信度 = `min(颜色分, 兵种分)`，默认候选阈值 **0.30**（`SingleDetectorOptions::conf_thres`）；
+- 颜色默认输出 **`Unknown`**：当前权重高点颜色仍会错，只有显式打开
+  `confirm_color=true`（需先独立验收颜色）才输出红/蓝；
+- 局部板号不提供（`armor_id=-1`），由后端按几何关联。
 
 ## 多目标检测抽象
 
@@ -66,8 +94,43 @@ armor.pose_model = /path/pose.onnx
 一段 `enabled` + `<名字>.*` 配置。核心流水线、`DetectorRegistry` 与后端消费代码都不改；
 `test/test_detector_registry.cpp` 用假检测器把这条契约钉成回归测试（未注册名、重复注册、重复键、非法数字都直接报错，不静默降级）。
 
-装甲板是首个实现 `ArmorDetector`：内部使用 `SingleDetector` + `PnP`，无标定时只输出像素四角并显式置 `normal_valid=false`，
-不会伪造位置。
+装甲板是首个实现 `ArmorDetector`：内部使用 `SingleDetector` + `PnP`。
+
+`Observation` 的有效性分两层、互相独立（禁止再用"重投影误差 0"当哨兵）：
+
+| 字段 | 语义 | 置 false 时 |
+|---|---|---|
+| `pose_valid` | 位置可用：PnP 成功、平移有限且深度为正 | `xyz_camera` 全 0，重投影误差无意义 |
+| `normal_valid` | 法向可信：还需 PnP 无镜像歧义（`pnp_ambiguous=false`） | `normal_camera` 全 0、`yaw` 无意义 |
+
+判定口径由纯函数 `classify_pose_validity(PnPResult)` 统一给出，检测器只做搬运，
+单测钉住"PnP 失败 → 两个都 false"与"成功但镜像歧义 → `pose_valid=true` /
+`normal_valid=false`"两组边界。
+
+### 档案目录解析顺序
+
+`vehicle_profile_dir()` 不再依赖编进库里的源码绝对路径，顺序为：
+
+1. 环境变量 `DIESEL_VEHICLE_DIR`（旧名 `FORAY_VEHICLE_DIR` 兼容）——显式覆盖，不检查存在性；
+2. 安装期 share 目录 `<prefix>/share/diesel_vision_frontend/config/vehicles`——由本库真实
+   路径（`dladdr`）推出，移动/只读部署也能命中；
+3. 源码树 `<package>/config/vehicles`——**仅开发机兜底**，命中时向 stderr 打一次警告；
+4. 全都不存在时抛 `VehicleProfileError`，消息里列出**所有**尝试路径。
+
+解析逻辑拆成纯函数 `choose_vehicle_dir()` / `install_vehicle_dir_from_library()`，
+单测覆盖"环境变量命中 / 安装目录命中 / 全部失败诊断"。
+
+### 检测器注册的显式入口
+
+注册仍靠 `DIESEL_REGISTER_DETECTOR` 的静态初始化（共享库/插件路径行为不变）。
+静态链接或部分链接场景下，注册 TU 可能因"无外部引用"被链接器丢弃，入口处调用一次：
+
+```cpp
+diesel_vision_frontend::ensure_detectors_registered();  // 幂等，重复调用不抛
+```
+
+新增一类检测器时，除了注册宏，还要提供 `register_<name>_detector()` 并加入
+`ensure_detectors_registered()`，保证静态链接同样可用。
 
 ### 实车相机只读调试
 
