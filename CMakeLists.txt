@@ -134,6 +134,10 @@ if(MVS_INCLUDE_DIR AND MVS_LIBRARY)
         FRONTEND_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
     target_include_directories(diesel_vision_frontend_camera_debug PRIVATE ${MVS_INCLUDE_DIR})
     target_link_libraries(diesel_vision_frontend_camera_debug PRIVATE ${PROJECT_NAME} ${MVS_LIBRARY})
+    # 相机调试绘图工具仍在旧链路（VisionFrameResult 取位姿画框）上；迁到
+    # ArmorDetector 要连带重画 overlay，留 TODO 单独做。按仓库既有约定（见下面
+    # 旧链路测试目标），只在本目标压 deprecated 告警，其余目标照旧报。
+    target_compile_options(diesel_vision_frontend_camera_debug PRIVATE -Wno-deprecated-declarations)
     get_filename_component(MVS_LIBRARY_DIR "${MVS_LIBRARY}" DIRECTORY)
     set_target_properties(diesel_vision_frontend_camera_debug PROPERTIES
         INSTALL_RPATH "${MVS_LIBRARY_DIR};${ONNXRUNTIME_LIBRARY_DIR}"
