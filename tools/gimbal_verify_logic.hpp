@@ -224,8 +224,8 @@ struct GimbalStep {
 struct GimbalSessionPlan {
   bool dry_run = false;
   bool posts_control = true; ///< 是否发送 ControlSnapshot（mode=4/7）
-  bool arms_gimbal = true; ///< 是否 armed=true（只有 armed 才会发 mode=4）
-  bool scans = true;       ///< 是否扫点 + 抓图 + 评估外参
+  bool arms_gimbal = true;   ///< 是否 armed=true（只有 armed 才会发 mode=4）
+  bool scans = true;         ///< 是否扫点 + 抓图 + 评估外参
 };
 
 inline GimbalSessionPlan plan_gimbal_session(bool dry_run) {
