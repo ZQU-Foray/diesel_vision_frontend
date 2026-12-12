@@ -27,7 +27,11 @@ struct DualDetectorOptions {
 };
 
 // 颜色/四角点与图案模型各管一件事。
-class DualDetector {
+//
+// 历史双模型链路：**新代码不要用**，唯一公开入口是
+// `SingleDetector`（检测）+ `Solver`（PnP）+ `Observation`（契约）。
+// 保留原因：图案模型的对照实验与历史工具仍在使用，迁移期不删代码。
+class [[deprecated("use SingleDetector + Solver + Observation")]] DualDetector {
 public:
   // intra_op_threads=0 沿用 ONNX Runtime 默认值；可按部署机器实测调节。
   // pose/pattern 各自一份 letterbox 几何；几何相同时共用一次预处理，
@@ -55,7 +59,7 @@ public:
 
   struct Frame {
     std::vector<ArmorDetection> armors; // 仅唯一配对、四点可用的目标
-    PatternMatchResult matches;         // 按原始候选下标保留失败原因
+    PatternMatchResult matches; // 按原始候选下标保留失败原因
     std::size_t pose_candidates = 0;
     std::size_t pattern_candidates = 0;
     Timing timing;
