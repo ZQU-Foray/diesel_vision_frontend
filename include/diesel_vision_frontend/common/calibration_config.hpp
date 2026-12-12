@@ -9,7 +9,7 @@ namespace diesel_vision_frontend {
 
 /// config/calibration.conf 里的一条取值。
 struct CalibrationConfigValue {
-  std::string value; ///< 已解析过的路径（相对值按 conf 目录展开）
+  std::string value;       ///< 已解析过的路径（相对值按 conf 目录展开）
   std::string config_path; ///< 命中的 conf 文件，报错时告诉用户改哪个文件
 };
 
