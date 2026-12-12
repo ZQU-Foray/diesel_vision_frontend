@@ -43,8 +43,8 @@ struct Options {
   double max_error_px = 1.0; // 单视图重投影误差上限，超出的自动剔除
   int camera_index = 0;
   int min_views = 8;
-  bool probe = false; // 不标定，只探测这块板到底有几个内角点
-  int auto_capture = 0; // >0：自动抓这么多张，不用按空格
+  bool probe = false;    // 不标定，只探测这块板到底有几个内角点
+  int auto_capture = 0;  // >0：自动抓这么多张，不用按空格
   double min_gap = 0.15; // 自动抓拍时，姿态之间至少差这么多（归一化）
   // 先多采后筛选：实时把检测到棋盘的画面和角点都存下来，离线再挑
   std::string collect_dir;

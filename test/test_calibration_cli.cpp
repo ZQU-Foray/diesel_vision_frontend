@@ -4,7 +4,8 @@
 
 namespace {
 auto parse(std::initializer_list<const char *> args) {
-  return calibration_cli::parse_args(static_cast<int>(args.size()), args.begin());
+  return calibration_cli::parse_args(static_cast<int>(args.size()),
+                                     args.begin());
 }
 
 TEST(CalibrationCli, ConvertsSquaresToInnerCorners) {

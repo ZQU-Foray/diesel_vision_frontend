@@ -39,22 +39,22 @@ struct Options {
   std::string out = "camera2gimbal.yaml";
   std::string csv;
   std::string link = "/dev/ttyACM0"; // 云台姿态反馈来源
-  bool commanded = false; // true = 不开链路，按提示摆姿态 + 手填角度
+  bool commanded = false;            // true = 不开链路，按提示摆姿态 + 手填角度
   double square_mm = 30.0;
   int cols = 11;
   int rows = 8;
   int camera_index = 0;
   int want = 12;            // 希望采到的组数
   double min_gap_deg = 1.5; // 只挡"几乎重复"的姿态；跨度靠屏幕提示引导
-  std::string replay; // 给了 csv 就不开相机，直接重解
+  std::string replay;       // 给了 csv 就不开相机，直接重解
   // 两轴几何：旧实现假设"yaw 轴、pitch 轴与光心近似相交"，平移全塞进 t。
   // 现在把机械偏移显式建进来：T_g2b = Rz(yaw)*T(a)*Ry(pitch)*T(c)
   cv::Vec3d yaw_to_pitch_mm{0, 0, 0}; // yaw 轴 -> pitch 轴（yaw 旋转后的系）
   cv::Vec3d pitch_to_cam_mm{0, 0,
                             0}; // pitch 轴 -> 相机光心（pitch 旋转后的系）
-  bool rotation_only = false; // true = 沿用旧模型（两个偏移按 0）
-  std::string camera_name;    // 例如 "Hikrobot MV-CS016-10UC"
-  std::string lens_name;      // 例如 "6mm C-mount"
+  bool rotation_only = false;   // true = 沿用旧模型（两个偏移按 0）
+  std::string camera_name;      // 例如 "Hikrobot MV-CS016-10UC"
+  std::string lens_name;        // 例如 "6mm C-mount"
   double yaw_sign = 1.0;
   double pitch_sign = 1.0;
   bool selftest = false;

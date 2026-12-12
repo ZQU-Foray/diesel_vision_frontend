@@ -44,8 +44,8 @@ struct Options {
   int camera_index = 0;
   double yaw_span = 50.0;
   double pitch_span = 20.0;
-  double step_deg = 5.0; // 单步最大角度（机械保护）
-  double max_vel = 25.0; // 角速度上限 deg/s，决定最小 jerk 轨迹的时长
+  double step_deg = 5.0;    // 单步最大角度（机械保护）
+  double max_vel = 25.0;    // 角速度上限 deg/s，决定最小 jerk 轨迹的时长
   double max_accel = 120.0; // 角加速度上限 deg/s^2
   bool dry_run = false;     // 只读姿态、不发控制
 };
