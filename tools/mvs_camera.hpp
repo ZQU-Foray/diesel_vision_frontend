@@ -76,6 +76,8 @@ public:
   ~MvsCamera() { cleanup(); }
 
   /// @param timeout_ms 取帧超时；实时控制回路里要传小值，别把发送节奏卡住
+  /// @note 返回的 image 是**本对象内部缓冲的视图**，下一次 read() 会覆盖它。
+  ///       需要跨帧保留图像请自行 clone()（评审 P2-5：避免每帧分配 + clone）。
   bool read(cv::Mat &image, unsigned int &frame_number,
             unsigned int timeout_ms = 500) {
     MV_FRAME_OUT frame{};
@@ -88,8 +90,12 @@ public:
           info.nWidth > 8192 || info.nHeight > 8192) {
         throw std::runtime_error("invalid camera frame size or buffer");
       }
-      std::vector<unsigned char> bgr(static_cast<std::size_t>(info.nWidth) *
-                                     info.nHeight * 3);
+      // 复用成员缓冲：分辨率不变时不再逐帧分配；返回视图而非 clone。
+      const std::size_t needed =
+          static_cast<std::size_t>(info.nWidth) * info.nHeight * 3;
+      if (bgr_buffer_.size() != needed) {
+        bgr_buffer_.resize(needed);
+      }
       MV_CC_PIXEL_CONVERT_PARAM_EX convert{};
       convert.nWidth = info.nWidth;
       convert.nHeight = info.nHeight;
@@ -97,13 +103,13 @@ public:
       convert.pSrcData = frame.pBufAddr;
       convert.nSrcDataLen = info.nFrameLen;
       convert.enDstPixelType = PixelType_Gvsp_BGR8_Packed;
-      convert.pDstBuffer = bgr.data();
-      convert.nDstBufferSize = static_cast<unsigned int>(bgr.size());
+      convert.pDstBuffer = bgr_buffer_.data();
+      convert.nDstBufferSize = static_cast<unsigned int>(bgr_buffer_.size());
       check_mvs(MV_CC_ConvertPixelTypeEx(handle_, &convert),
                 "convert camera frame to BGR");
-      image = cv::Mat(static_cast<int>(info.nHeight),
-                      static_cast<int>(info.nWidth), CV_8UC3, bgr.data())
-                  .clone();
+      image =
+          cv::Mat(static_cast<int>(info.nHeight), static_cast<int>(info.nWidth),
+                  CV_8UC3, bgr_buffer_.data());
       frame_number = info.nFrameNum;
     } catch (...) {
       MV_CC_FreeImageBuffer(handle_, &frame);
@@ -114,6 +120,8 @@ public:
   }
 
 private:
+  std::vector<unsigned char> bgr_buffer_; ///< 逐帧复用，避免热路径反复分配
+
   /// 只下发档案里填了实数的项；0 表示「自动/未定」= 不动相机。
   void apply_settings(const CameraSettings &settings) {
     // binning 必须在 Width/Height 之前设：合并后传感器可用宽高才变成一半。
