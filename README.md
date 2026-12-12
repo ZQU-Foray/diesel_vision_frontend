@@ -120,6 +120,11 @@ armor.pose_model = /path/pose.onnx
 解析逻辑拆成纯函数 `choose_vehicle_dir()` / `install_vehicle_dir_from_library()`，
 单测覆盖"环境变量命中 / 安装目录命中 / 全部失败诊断"。
 
+**`config/vehicles/` 是迁移期副本**：组织规范要求 launch/config 归装配根，兵种档案的
+权威位置应当是 `diesel_robots`。该仓目前只有文档、没有 config 结构，整仓迁走会让前端
+无法独立构建与测试，因此暂留副本，迁移条件与消费方清单见
+[config/vehicles/README.md](config/vehicles/README.md)。
+
 ### 检测器注册的显式入口
 
 注册仍靠 `DIESEL_REGISTER_DETECTOR` 的静态初始化（共享库/插件路径行为不变）。
