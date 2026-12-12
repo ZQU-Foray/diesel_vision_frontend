@@ -68,8 +68,7 @@ public:
     config.params["pose_model"] = model_;
     fe::ArmorDetectorOptions det_options =
         fe::ArmorDetectorOptions::from_config(config, profile_);
-    // 档案不写进 ArmorDetectorOptions：手眼外参（相机系 → 云台系）在此显式补上，
-    // 与档案 extrinsics 同源。
+    // 手眼外参不在 from_config 里读，按档案在此显式补上（相机系 → 云台系）。
     det_options.camera_to_gimbal.R = profile_.extrinsics_R;
     det_options.camera_to_gimbal.t = profile_.extrinsics_t;
     RCLCPP_INFO(get_logger(), "detector: %s",
@@ -154,7 +153,7 @@ private:
         o.yaw = 0.0F; // 前端不做朝向估计，0 表示"不做估计"
         o.reprojection_error = static_cast<float>(obs.reprojection_error);
       } else {
-        // PnP 镜像解 / 未标定 / 未解算：位置与法向都不可信，四个数值字段全 NaN。
+        // 镜像解 / 未标定 / 未解算：位置与法向都不可信，四个字段全 NaN。
         o.xyz_camera = {kNaN, kNaN, kNaN};
         o.normal_camera = {kNaN, kNaN, kNaN};
         o.yaw = kNaN;
