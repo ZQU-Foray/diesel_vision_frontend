@@ -79,21 +79,74 @@ install(DIRECTORY config/vehicles DESTINATION share/${PROJECT_NAME}/config)
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_dependencies(Eigen3 OpenCV)
 
-# 前后端联调入口：前端逐帧检测 -> PnP -> 后端 AimPipeline。
+# ---- 可选硬件/后端探测：必须在任何 if() 使用它们之前完成 ----
+# 顺序敏感：MVS 与后端探测如果放在使用点之后，全新 build 目录第一次 configure
+# 会因为缓存变量还是空的而静默跳过 auto_aim（评审 P1-2：0→1 现象）。
+find_path(MVS_INCLUDE_DIR MvCameraControl.h HINTS /opt/MVS/include $ENV{MVS_HOME}/include)
+find_library(MVS_LIBRARY MvCameraControl HINTS /opt/MVS/lib/64 $ENV{MVS_HOME}/lib/64)
+
 # 后端是可选依赖：workspace 里没有装后端时跳过，前端仍可单独构建。
 find_package(diesel_vision_backend QUIET)
+
+# 后端头的能力检查（评审 P1-1）：只靠 find_package 找到包还不够，
+# 工具实际用到 Observation::armor_color（后端 #26 才有的字段）。用一次真实编译
+# 探测判断，缺能力就跳过而不是让工具编译失败。
+# 注意：check_cxx_source_compiles 见到同名变量已定义就会**跳过编译**，
+# 所以结果变量不能预先 set，只能在检查完之后再归一化。
 if(diesel_vision_backend_FOUND)
+    # Eigen 的 include 变量在不同 CMake 版本/发行版下叫法不同，全给上；
+    # 缺 include 会让探测假阴性（评审 P1-1 要求"装了 dev 后端头就不能炸"）。
+    set(_diesel_backend_probe_includes
+        ${EIGEN3_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIRS} ${OpenCV_INCLUDE_DIRS})
+    if(TARGET diesel_vision_backend::diesel_vision_backend)
+        get_target_property(_diesel_backend_target_includes
+            diesel_vision_backend::diesel_vision_backend INTERFACE_INCLUDE_DIRECTORIES)
+        if(_diesel_backend_target_includes)
+            list(APPEND _diesel_backend_probe_includes ${_diesel_backend_target_includes})
+        endif()
+    endif()
+    if(diesel_vision_backend_INCLUDE_DIRS)
+        list(APPEND _diesel_backend_probe_includes ${diesel_vision_backend_INCLUDE_DIRS})
+    endif()
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_INCLUDES ${_diesel_backend_probe_includes})
+    set(CMAKE_REQUIRED_FLAGS "-std=c++17")
+    check_cxx_source_compiles("
+#include \"diesel_vision_backend/armor/aim_pipeline.hpp\"
+#include \"diesel_vision_backend/armor/observation.hpp\"
+int main() {
+  diesel_vision_backend::Observation observation{};
+  (void)observation.armor_color;
+  return 0;
+}
+" _DIESEL_BACKEND_HAS_OBSERVATION_ARMOR_COLOR)
+    set(DIESEL_BACKEND_OBSERVATION_ARMOR_COLOR
+        ${_DIESEL_BACKEND_HAS_OBSERVATION_ARMOR_COLOR})
+    unset(CMAKE_REQUIRED_INCLUDES)
+    unset(CMAKE_REQUIRED_FLAGS)
+else()
+    set(DIESEL_BACKEND_OBSERVATION_ARMOR_COLOR FALSE)
+endif()
+
+if(diesel_vision_backend_FOUND AND DIESEL_BACKEND_OBSERVATION_ARMOR_COLOR)
     add_executable(diesel_vision_frontend_backend_bridge tools/backend_bridge.cpp)
     target_link_libraries(diesel_vision_frontend_backend_bridge PRIVATE
         ${PROJECT_NAME} diesel_vision_backend::diesel_vision_backend)
+    # 该工具仍走旧链路入口（process_armor_solver，已标 deprecated）；迁移见 PR TODO，
+    # 只在本目标压告警，其他目标照旧会报。
+    target_compile_options(diesel_vision_frontend_backend_bridge PRIVATE -Wno-deprecated-declarations)
     set_target_properties(diesel_vision_frontend_backend_bridge PROPERTIES
         INSTALL_RPATH "${ONNXRUNTIME_LIBRARY_DIR}")
     install(TARGETS diesel_vision_frontend_backend_bridge RUNTIME DESTINATION lib/${PROJECT_NAME})
+elseif(NOT diesel_vision_backend_FOUND)
+    message(STATUS "backend tools: 未找到 diesel_vision_backend，跳过 backend_bridge/auto_aim")
+else()
+    message(STATUS "backend tools: 后端头缺少 Observation::armor_color（需要后端 #26 及以后），跳过 backend_bridge/auto_aim")
 endif()
 
 # 步兵/重装自动瞄准入口：前端检测+PnP → 后端跟踪 → 经 platform RoboLink 下发。
 # 需要后端库与海康 SDK（实时相机）；回放/干跑可不接硬件。
-if(diesel_vision_backend_FOUND AND MVS_INCLUDE_DIR AND MVS_LIBRARY)
+if(diesel_vision_backend_FOUND AND DIESEL_BACKEND_OBSERVATION_ARMOR_COLOR AND MVS_INCLUDE_DIR AND MVS_LIBRARY)
     add_executable(diesel_vision_frontend_auto_aim tools/auto_aim.cpp)
     target_compile_definitions(diesel_vision_frontend_auto_aim PRIVATE
         FRONTEND_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
@@ -101,11 +154,17 @@ if(diesel_vision_backend_FOUND AND MVS_INCLUDE_DIR AND MVS_LIBRARY)
         ${MVS_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/tools)
     target_link_libraries(diesel_vision_frontend_auto_aim PRIVATE
         ${PROJECT_NAME} diesel_vision_backend::diesel_vision_backend ${MVS_LIBRARY})
+    # 同上：auto_aim 仍调用旧链路入口（迁移 TODO）
+    target_compile_options(diesel_vision_frontend_auto_aim PRIVATE -Wno-deprecated-declarations)
     get_filename_component(AUTOAIM_MVS_DIR "${MVS_LIBRARY}" DIRECTORY)
     set_target_properties(diesel_vision_frontend_auto_aim PROPERTIES
         INSTALL_RPATH "${AUTOAIM_MVS_DIR};${ONNXRUNTIME_LIBRARY_DIR}"
         BUILD_RPATH "${AUTOAIM_MVS_DIR};${ONNXRUNTIME_LIBRARY_DIR}")
     install(TARGETS diesel_vision_frontend_auto_aim RUNTIME DESTINATION lib/${PROJECT_NAME})
+elseif(NOT diesel_vision_backend_FOUND OR NOT DIESEL_BACKEND_OBSERVATION_ARMOR_COLOR)
+    message(STATUS "auto_aim: 需要后端（含 Observation::armor_color，后端 #26 及以后），跳过")
+else()
+    message(STATUS "auto_aim: 需要海康 MVS SDK（MVS_INCLUDE_DIR/MVS_LIBRARY），跳过")
 endif()
 
 
@@ -126,12 +185,13 @@ install(TARGETS diesel_vision_frontend_vehicle_dry_run RUNTIME DESTINATION lib/$
 # 手眼标定要读云台实时姿态（RoboLink）；平台包不在也能构建，只是没有实时姿态
 find_package(diesel_platform_core QUIET)
 
-find_path(MVS_INCLUDE_DIR MvCameraControl.h HINTS /opt/MVS/include $ENV{MVS_HOME}/include)
-find_library(MVS_LIBRARY MvCameraControl HINTS /opt/MVS/lib/64 $ENV{MVS_HOME}/lib/64)
+# MVS 的 find_path/find_library 已在文件上方（使用点之前）完成，这里不再重复探测。
 if(MVS_INCLUDE_DIR AND MVS_LIBRARY)
     add_executable(diesel_vision_frontend_camera_debug tools/camera_debug.cpp)
     target_compile_definitions(diesel_vision_frontend_camera_debug PRIVATE
         FRONTEND_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
+    # 调试工具仍用旧链路入口（deprecated，迁移 TODO）；只在本目标压告警。
+    target_compile_options(diesel_vision_frontend_camera_debug PRIVATE -Wno-deprecated-declarations)
     target_include_directories(diesel_vision_frontend_camera_debug PRIVATE ${MVS_INCLUDE_DIR})
     target_link_libraries(diesel_vision_frontend_camera_debug PRIVATE ${PROJECT_NAME} ${MVS_LIBRARY})
     get_filename_component(MVS_LIBRARY_DIR "${MVS_LIBRARY}" DIRECTORY)
@@ -168,10 +228,11 @@ if(MVS_INCLUDE_DIR AND MVS_LIBRARY)
         install(TARGETS diesel_vision_frontend_gimbal_verify RUNTIME DESTINATION lib/${PROJECT_NAME})
         message(STATUS "handeye: 已接入 RoboLink 实时姿态；gimbal_verify 已构建")
     else()
-        message(STATUS "handeye: 未找到 diesel_platform_core，只能 --commanded")
+        message(STATUS "handeye/gimbal_verify: 未找到 diesel_platform_core，只构建 --commanded 版本")
     endif()
 else()
-    message(STATUS "MVS SDK not found: skipping camera-only debug executable")
+    message(STATUS "MVS SDK 未找到：跳过 camera_debug/camera_calibrate/handeye/gimbal_verify"
+                   "（设置 MVS_HOME 或安装到 /opt/MVS 后重新 configure）")
 endif()
 
 if(BUILD_TESTING)
@@ -230,6 +291,11 @@ if(BUILD_TESTING)
 
     ament_add_gtest(test_armor_detector test/test_armor_detector.cpp)
     target_link_libraries(test_armor_detector ${PROJECT_NAME})
+
+    # 工具纯逻辑（参数解析/dry-run 判定/分步规划/绝对限位）：只依赖标准库，
+    # 不需要 MVS/RoboLink，任何构建环境都能跑。
+    ament_add_gtest(test_gimbal_verify_logic test/test_gimbal_verify_logic.cpp)
+    target_include_directories(test_gimbal_verify_logic PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tools)
 
 endif()
 
