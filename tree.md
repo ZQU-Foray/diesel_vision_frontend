@@ -6,7 +6,9 @@
 
 `tools/calibration_cli.hpp` 独立解析棋盘格工具参数，不依赖相机 SDK。
 
-`src/armor/single_detector.cpp` 按联合四类解码；`src/armor/armor_detector.cpp`
+目录清单描述当前分支。下方带日期的迁移记录仅反映当时状态，当前入口见 [快速开始](README.md#快速开始)。
+
+`src/armor/single_detector.cpp` 负责单模型输出解析；`src/armor/armor_detector.cpp`
 输出兵种 `target_type` 与未知局部板号 `-1`；`tools/backend_bridge.cpp` 做无 MCU 回放联调。
 
 
