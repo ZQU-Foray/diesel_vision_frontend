@@ -3,10 +3,13 @@
 // 衔接。 算法（检测/PnP）仍是纯 C++ 前端库（§7.5 去 ROS）；本壳只做 ROS 收发 +
 // 消息填充。
 //
-//  provisional 说明：
-//  - Observation.target_class 填 Armor(0)；兵种(哨兵/步兵)契约暂无独立字段，
-//    暂以 armor_id 携带前端 detection.id（兵种），后端壳按 target_class
-//    取先验，待契约细化。
+//  契约说明（对齐 diesel_interfaces/generated/msg/Observation.msg）：
+//  - Observation.target_class 填 Armor(0)；armor_id 填 -1「未编号」。
+//    协议暂无兵种字段（无 target_type / armor_color），待 interfaces 补；
+//    此处按契约填 -1，不拿兵种 id 冒充板号。
+//  - 未解算（normal_valid=false）时 xyz_camera / normal_camera / yaw /
+//    reprojection_error 四个数值字段一律填 quiet_NaN，禁止填 0。
+//  - 前端不做朝向估计：normal_valid=true 时 yaw 保留 0.0（0 表示"不做估计"）。
 //  - 图像采集时刻用绝对 ROS 时间（与后端壳 X-2 口径一致）。
 //  - 手眼/内参来自兵种档案；frame_id 用 camera_optical_frame（REP-105）。
 #include <rclcpp/rclcpp.hpp>
@@ -25,6 +28,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -110,31 +114,45 @@ private:
     const auto detected = detector_->detect(img);
     const auto solved =
         fe::process_armor_solver(detected.armors, *solver_, size_);
+    // 契约：未解算时数值字段一律 quiet_NaN（0 是相机系原点/完美解算，冒充不得）
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
     msg::ObservationArray arr;
     arr.stamp = this->now();
     arr.frame_id = "camera_optical_frame";
     for (const auto &a : solved.armors) {
       if (a.detection.corners.size() != 4)
         continue;
+      const bool normal_valid = a.pose.success && !a.pose.pnp_ambiguous;
       msg::Observation o;
       o.stamp = arr.stamp;
       o.frame_id = arr.frame_id;
-      o.target_class = 0;          // Armor
-      o.source = 0;                // OwnCamera
-      o.armor_id = a.detection.id; // provisional：携带兵种，待契约细化板号
+      o.target_class = 0; // Armor
+      o.source = 0;       // OwnCamera
+      // 协议暂无兵种字段，待 interfaces 补；此处按契约填 -1（未编号），
+      // 不拿兵种 id 冒充板号。
+      o.armor_id = -1;
       for (int k = 0; k < 4; ++k) {
         o.corners[2 * k] = a.detection.corners[k].x;
         o.corners[2 * k + 1] = a.detection.corners[k].y;
       }
-      o.xyz_camera = {float(a.pose.tvec_in_camera[0]),
-                      float(a.pose.tvec_in_camera[1]),
-                      float(a.pose.tvec_in_camera[2])};
-      const auto n = a.pose.R_armor2camera * cv::Vec3d(0.0, 0.0, -1.0);
-      o.normal_camera = {float(n[0]), float(n[1]), float(n[2])};
-      o.normal_valid = a.pose.success && !a.pose.pnp_ambiguous;
-      o.yaw = 0.0F;
+      o.normal_valid = normal_valid;
+      if (normal_valid) {
+        o.xyz_camera = {float(a.pose.tvec_in_camera[0]),
+                        float(a.pose.tvec_in_camera[1]),
+                        float(a.pose.tvec_in_camera[2])};
+        const auto n = a.pose.R_armor2camera * cv::Vec3d(0.0, 0.0, -1.0);
+        o.normal_camera = {float(n[0]), float(n[1]), float(n[2])};
+        o.yaw = 0.0F; // 前端不做朝向估计，0 表示"不做估计"
+        o.reprojection_error = a.pose.reprojection_error;
+      } else {
+        // PnP 镜像解 / 未标定 / 未解算：位置与法向都不可信，四个数值字段全
+        // NaN。
+        o.xyz_camera = {kNaN, kNaN, kNaN};
+        o.normal_camera = {kNaN, kNaN, kNaN};
+        o.yaw = kNaN;
+        o.reprojection_error = kNaN;
+      }
       o.confidence = float(a.detection.confidence);
-      o.reprojection_error = a.pose.reprojection_error;
       arr.observations.push_back(o);
     }
     pub_->publish(arr);
