@@ -214,4 +214,21 @@ if(BUILD_TESTING)
 
 endif()
 
+# ROS 薄壳（可选）：核心库保持去 ROS（§7.5）；仅当 rclcpp/diesel_interfaces 可用时构建前端节点。
+find_package(rclcpp QUIET)
+find_package(rclcpp_components QUIET)
+find_package(builtin_interfaces QUIET)
+find_package(diesel_interfaces QUIET)
+if(rclcpp_FOUND AND rclcpp_components_FOUND AND builtin_interfaces_FOUND AND diesel_interfaces_FOUND)
+  find_path(MVS_INCLUDE_DIR MvCameraControl.h HINTS /opt/MVS/include $ENV{MVS_HOME}/include)
+  find_library(MVS_LIBRARY MvCameraControl HINTS /opt/MVS/lib/64 $ENV{MVS_HOME}/lib/64)
+  add_library(vision_frontend_component SHARED ros/frontend_node.cpp)
+  target_include_directories(vision_frontend_component PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tools ${MVS_INCLUDE_DIR})
+  target_link_libraries(vision_frontend_component ${PROJECT_NAME} ${MVS_LIBRARY})
+  ament_target_dependencies(vision_frontend_component rclcpp rclcpp_components builtin_interfaces diesel_interfaces)
+  rclcpp_components_register_node(vision_frontend_component PLUGIN "diesel_vision_frontend_ros::VisionFrontendNode" EXECUTABLE vision_frontend_node)
+  install(TARGETS vision_frontend_component ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
+  message(STATUS "vision_frontend ROS 薄壳已启用")
+endif()
+
 ament_package()
