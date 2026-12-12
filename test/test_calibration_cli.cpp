@@ -46,4 +46,11 @@ TEST(CalibrationCli, ProbeDoesNotConsumeNextOption) {
   EXPECT_TRUE(o.probe);
   EXPECT_EQ(o.camera_index, 2);
 }
+TEST(CalibrationCli, RejectsMixedBoardUnitsInEitherOrder) {
+  EXPECT_THROW(parse({"calibrate", "--cols", "11", "--squares-rows", "9"}),
+               std::invalid_argument);
+  EXPECT_THROW(parse({"calibrate", "--squares-cols", "12", "--cols", "11"}),
+               std::invalid_argument);
+}
+
 } // namespace

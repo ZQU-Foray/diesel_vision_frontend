@@ -85,6 +85,7 @@ inline void usage() {
 inline Options parse_args(int argc, const char *const *argv) {
   Options o;
   bool squares_given = false;
+  bool corners_given = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--help" || a == "-h") {
@@ -102,6 +103,8 @@ inline Options parse_args(int argc, const char *const *argv) {
     if (i + 1 >= argc)
       throw std::runtime_error("missing value for " + a);
     const std::string v = argv[++i];
+    if (a == "--cols" || a == "--rows")
+      corners_given = true;
     if (a == "--cols")
       o.cols = number<int>(a, v);
     else if (a == "--rows")
@@ -145,6 +148,8 @@ inline Options parse_args(int argc, const char *const *argv) {
     else
       throw std::runtime_error("unknown option: " + a);
   }
+  if (corners_given && squares_given)
+    throw std::invalid_argument("cannot mix --cols/--rows with --squares-*");
   if (!o.probe && (o.cols < 3 || o.rows < 3))
     throw std::runtime_error("board must have at least 3x3 inner corners");
   // 最常见的错法：把方格数当内角点数传进来（12x9 方格 → 11x8 内角点）
