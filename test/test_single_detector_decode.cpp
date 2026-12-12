@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <limits>
 #include <vector>
 
@@ -141,6 +142,70 @@ TEST(SingleDetectorDecode, RejectsBadBox) {
   const auto armors = fe::detail::decode_pose_output(
       data.data(), 20, count, true, 0.5, 0, 0, 0.25F, 0.5F);
   EXPECT_TRUE(armors.empty());
+}
+
+// 评审⑥：prepare 直接拿空 Mat 的 cols/rows 相除 → canvas_w/0 = inf →
+// lround(inf) 未定义行为。退化输入必须在纯几何函数这一层就被拒掉。
+TEST(SingleDetectorDecode, PlanLetterboxRejectsDegenerateInput) {
+  for (const auto &fit : {fe::detail::plan_letterbox(0, 0, 640, 480),
+                          fe::detail::plan_letterbox(0, 1080, 640, 480),
+                          fe::detail::plan_letterbox(1440, 0, 640, 480),
+                          fe::detail::plan_letterbox(-4, -4, 640, 480),
+                          fe::detail::plan_letterbox(1440, 1080, 0, 480),
+                          fe::detail::plan_letterbox(1440, 1080, 640, 0)}) {
+    EXPECT_FALSE(fit.ok);
+    EXPECT_EQ(fit.content_w, 0);
+    EXPECT_EQ(fit.content_h, 0);
+    EXPECT_EQ(fit.pad_x, 0);
+    EXPECT_EQ(fit.pad_y, 0);
+    // 关键：scale 不许被写成 inf 或 NaN
+    EXPECT_TRUE(std::isfinite(fit.scale));
+  }
+}
+
+TEST(SingleDetectorDecode, PlanLetterboxCentresContent) {
+  const auto fit = fe::detail::plan_letterbox(1280, 1024, 640, 480);
+  ASSERT_TRUE(fit.ok);
+  EXPECT_NEAR(fit.scale, 0.46875, 1e-9);
+  EXPECT_EQ(fit.content_w, 600);
+  EXPECT_EQ(fit.content_h, 480);
+  EXPECT_EQ(fit.pad_x, 20);
+  EXPECT_EQ(fit.pad_y, 0);
+  // 内容不得越过画布（lround 舍入后 copyTo 会越界）
+  EXPECT_LE(fit.pad_x + fit.content_w, 640);
+  EXPECT_LE(fit.pad_y + fit.content_h, 480);
+}
+
+// 评审⑤：框已经查过有限性，角点没有；NaN 角点会一路进 Observation.corners。
+TEST(SingleDetectorDecode, RejectsNonFiniteCorner) {
+  const int count = 1;
+  auto data = make_channel_first(count);
+  set_row(data, count, 0, 0, 150.0F);
+  set_row(data, count, 1, 0, 125.0F);
+  set_row(data, count, 2, 0, 100.0F);
+  set_row(data, count, 3, 0, 50.0F);
+  set_row(data, count, 4, 0, 0.90F); // 红
+  set_row(data, count, 6, 0, 0.90F); // 哨兵
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  // 前三个角点合法，第四个角点 x = NaN
+  set_row(data, count, 8, 0, 100.0F);
+  set_row(data, count, 9, 0, 100.0F);
+  set_row(data, count, 11, 0, 200.0F);
+  set_row(data, count, 12, 0, 100.0F);
+  set_row(data, count, 14, 0, 200.0F);
+  set_row(data, count, 15, 0, 150.0F);
+  set_row(data, count, 17, 0, nan);
+  set_row(data, count, 18, 0, 150.0F);
+  EXPECT_TRUE(fe::detail::decode_pose_output(data.data(), 20, count, true, 1.0,
+                                             0, 0, 0.25F, 0.5F)
+                  .empty());
+  // 换 y = +Inf 同样拒绝
+  set_row(data, count, 17, 0, 100.0F);
+  set_row(data, count, 18, 0, inf);
+  EXPECT_TRUE(fe::detail::decode_pose_output(data.data(), 20, count, true, 1.0,
+                                             0, 0, 0.25F, 0.5F)
+                  .empty());
 }
 
 TEST(SingleDetectorDecode, AmbiguousColorIsUnknown) {
