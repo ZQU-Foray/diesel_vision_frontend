@@ -1,5 +1,15 @@
 # 目录结构说明
 
+## 2026-12-12 棋盘格命令行
+
+参数组合由 GTest 检查，缺值时的退出码与诊断由进程测试检查。
+
+`test/check_calibration_exit.cmake` 在构建棋盘格工具时检查实际进程的退出状态。
+
+`test/test_calibration_cli.cpp` 通过 CTest 运行，无需相机或 MVS SDK。
+
+`tools/calibration_cli.hpp` 独立解析棋盘格工具参数，不依赖相机 SDK。
+
 目录清单描述当前分支。下方带日期的迁移记录仅反映当时状态，当前入口见 [快速开始](README.md#快速开始)。
 
 `src/armor/single_detector.cpp` 负责单模型输出解析；`src/armor/armor_detector.cpp`
