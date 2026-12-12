@@ -169,6 +169,12 @@ endif()
 if(BUILD_TESTING)
     find_package(ament_cmake_gtest REQUIRED)
     ament_add_gtest(test_calibration_cli test/test_calibration_cli.cpp)
+    if(TARGET diesel_vision_frontend_camera_calibrate)
+        add_test(NAME test_calibration_exit
+            COMMAND ${CMAKE_COMMAND}
+                -DPROGRAM=$<TARGET_FILE:diesel_vision_frontend_camera_calibrate>
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/test/check_calibration_exit.cmake)
+    endif()
     ament_add_gtest(test_pnp test/test_pnp.cpp)
     target_link_libraries(test_pnp ${PROJECT_NAME})
 

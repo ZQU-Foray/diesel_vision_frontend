@@ -2,6 +2,8 @@
 
 ## 2026-12-12 棋盘格命令行
 
+`test/check_calibration_exit.cmake` 在构建棋盘格工具时检查实际进程的退出状态。
+
 `test/test_calibration_cli.cpp` 通过 CTest 运行，无需相机或 MVS SDK。
 
 `tools/calibration_cli.hpp` 独立解析棋盘格工具参数，不依赖相机 SDK。
