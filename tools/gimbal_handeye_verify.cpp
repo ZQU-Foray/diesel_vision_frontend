@@ -2,9 +2,17 @@
 // 每个停稳点抓一帧、解出板在相机系的位姿，再用外参换到云台系/基座系。
 // 同一个板在基座系应当重合——离散度就是外参的现场误差。
 //
-// 安全约束（硬编码，不开放）：相对起始姿态 yaw ±span、pitch ±span，单步 ≤5°，
-// 结束时回起始姿态并撤销控制（mode=7）。100 ms
-// 内没发新指令，下位机自己会超时保护。
+// 安全约束（硬编码默认值，可用命令行收窄）：
+//   * 相对起始姿态 yaw ±span、pitch ±span；
+//   * 扫点目标自动拆成 ≤ --step-deg 的连续小步，每步仍走最小 jerk 限速/限加速；
+//   * 绝对 pitch 包线 [--pitch-min-deg, --pitch-max-deg] 越界直接拒绝执行；
+//   * 结束时回起始姿态并撤销控制（mode=7）。100 ms
+//   内没发新指令，下位机自己超时保护。
+//   * --dry-run：不建立发送线程、不 armed、绝不发 mode=4，只读姿态后退出。
+//
+// 退出码：0 成功；1 运行期失败（姿态超时/有效点不足/FAIL）；2 参数错误；
+//         3 内外参加载失败；4 目标超出绝对 pitch 包线。
+#include "gimbal_verify_logic.hpp"
 #include "mvs_camera.hpp"
 
 #include <opencv2/calib3d.hpp>
@@ -22,6 +30,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "diesel/platform/link/robolink_host_link.hpp"
@@ -32,94 +41,54 @@
 
 namespace {
 
-struct Options {
-  std::string link = "/dev/ttyACM0";
-  std::string vehicle; // 兵种档案名；空 = 只用 --calibration / calibration.conf
-  std::optional<diesel_vision_frontend::VehicleProfile> profile;
-  std::string calibration;
-  std::string camera2gimbal;
-  double square_mm = 30.0;
-  int cols = 11;
-  int rows = 8;
-  int camera_index = 0;
-  double yaw_span = 50.0;
-  double pitch_span = 20.0;
-  double step_deg = 5.0;    // 单步最大角度（机械保护）
-  double max_vel = 25.0;    // 角速度上限 deg/s，决定最小 jerk 轨迹的时长
-  double max_accel = 120.0; // 角加速度上限 deg/s^2
-  bool dry_run = false;     // 只读姿态、不发控制
-};
+using diesel_vision_tools::GimbalStep;
+using diesel_vision_tools::GimbalVerifyOptions;
+using diesel_vision_tools::parse_gimbal_verify_args;
+using diesel_vision_tools::pitch_within_limits;
+using diesel_vision_tools::plan_gimbal_session;
+using diesel_vision_tools::plan_gimbal_steps;
+using diesel_vision_tools::validate_gimbal_verify_options;
+
+// 退出码：集中定义，避免各分支写魔法数字。
+constexpr int kExitOk = 0;
+constexpr int kExitRuntime = 1;
+constexpr int kExitUsage = 2;
+constexpr int kExitCalibration = 3;
+constexpr int kExitPitchLimit = 4;
 
 void usage() {
   std::printf(
       "用法: gimbal_handeye_verify --calibration cam.yaml --camera2gimbal "
       "c2g.yaml\n"
       "        [--square-mm 30] [--yaw-span 50] [--pitch-span 20] "
-      "[--step-deg 5]\n"
+      "[--step-deg %.0f]\n"
       "        [--max-vel 25] [--max-accel 120] [--link /dev/ttyACM0] "
-      "[--vehicle standard3] [--dry-run]\n"
-      "约束：相对起始姿态 yaw ±span、pitch ±span，单步 "
-      "≤5°，结束自动回原位并撤销。\n");
+      "[--vehicle standard3]\n"
+      "        [--pitch-min-deg %.0f] [--pitch-max-deg %.0f] "
+      "[--pose-timeout-ms 3000] [--dry-run]\n"
+      "约束：相对起始姿态 yaw ±span、pitch ±span；扫点目标自动拆成每步 "
+      "≤step-deg 的连续小步\n"
+      "      （每步仍限速限加速），目标 pitch 越出绝对包线直接拒绝；"
+      "结束时回原位并撤销。\n"
+      "      --dry-run 不接管云台：不发 mode=4、不建立发送线程，"
+      "读到姿态样本后退出 0。\n",
+      diesel_vision_tools::kDefaultStepDeg,
+      diesel_vision_tools::kDefaultPitchMinDeg,
+      diesel_vision_tools::kDefaultPitchMaxDeg);
 }
 
-bool parse(int argc, char **argv, Options &o) {
-  for (int i = 1; i < argc; ++i) {
-    const std::string a = argv[i];
-    if (a == "--help" || a == "-h") {
-      usage();
-      return false;
-    }
-    if (a == "--dry-run") {
-      o.dry_run = true;
-      continue;
-    }
-    if (i + 1 >= argc) {
-      std::printf("missing value for %s\n", a.c_str());
-      return false;
-    }
-    const std::string v = argv[++i];
-    if (a == "--link")
-      o.link = v;
-    else if (a == "--vehicle")
-      o.vehicle = v;
-    else if (a == "--calibration")
-      o.calibration = v;
-    else if (a == "--camera2gimbal")
-      o.camera2gimbal = v;
-    else if (a == "--square-mm")
-      o.square_mm = std::stod(v);
-    else if (a == "--cols")
-      o.cols = std::stoi(v);
-    else if (a == "--rows")
-      o.rows = std::stoi(v);
-    else if (a == "--camera-index")
-      o.camera_index = std::stoi(v);
-    else if (a == "--yaw-span")
-      o.yaw_span = std::stod(v);
-    else if (a == "--pitch-span")
-      o.pitch_span = std::stod(v);
-    else if (a == "--step-deg")
-      o.step_deg = std::stod(v);
-    else if (a == "--max-vel")
-      o.max_vel = std::stod(v);
-    else if (a == "--max-accel")
-      o.max_accel = std::stod(v);
-    else {
-      std::printf("unknown option %s\n", a.c_str());
-      return false;
-    }
-  }
-  // 没在命令行给就读 config/calibration.conf：相对该 conf
-  // 目录解析，读不到直接报错。
-  auto config_value = [](const char *key) -> std::string {
+/// 命令行解析之外的路径补全：calibration.conf + 兵种档案。
+/// 读配置属于 IO，和纯参数解析分开，便于单测只覆盖解析部分。
+bool resolve_run_inputs(GimbalVerifyOptions &o, std::string &error) {
+  auto config_value = [&](const char *key) -> std::string {
     const auto entry = diesel_vision_frontend::calibration_config_value(key);
     if (!entry.has_value()) {
       return {};
     }
     if (!std::filesystem::is_regular_file(entry->value)) {
-      std::printf("config/calibration.conf（%s）的 %s 指向的文件读不到: %s"
-                  "（相对该 conf 目录解析）\n",
-                  entry->config_path.c_str(), key, entry->value.c_str());
+      error = std::string("config/calibration.conf（") + entry->config_path +
+              "）的 " + key + " 指向的文件读不到: " + entry->value +
+              "（相对该 conf 目录解析）";
       return std::string{};
     }
     return entry->value;
@@ -128,12 +97,10 @@ bool parse(int argc, char **argv, Options &o) {
     o.calibration = config_value("intrinsics");
   if (o.camera2gimbal.empty())
     o.camera2gimbal = config_value("camera2gimbal");
-  // 兵种档案只在显式 --vehicle 时生效：内联值直接用，文件来源才落成路径。
   if (!o.vehicle.empty()) {
     try {
       const auto profile =
           diesel_vision_frontend::load_vehicle_profile(o.vehicle);
-      o.profile = profile;
       if (o.calibration.empty() &&
           profile.intrinsics_origin ==
               diesel_vision_frontend::IntrinsicsOrigin::File)
@@ -142,21 +109,22 @@ bool parse(int argc, char **argv, Options &o) {
           profile.extrinsics_origin ==
               diesel_vision_frontend::ExtrinsicsOrigin::File)
         o.camera2gimbal = profile.extrinsics_path;
-    } catch (const std::exception &error) {
-      std::printf("兵种档案加载失败: %s\n", error.what());
+      // 内联值在加载时直接取，这里只需记住档案是否存在。
+      o.has_inline_intrinsics = profile.has_intrinsics();
+      o.has_inline_extrinsics = profile.has_extrinsics();
+    } catch (const std::exception &failure) {
+      error = std::string("兵种档案加载失败: ") + failure.what();
       return false;
     }
   }
-  const bool inline_intrinsics =
-      o.profile.has_value() && o.profile->has_intrinsics();
-  const bool inline_extrinsics =
-      o.profile.has_value() && o.profile->has_extrinsics();
-  if (!o.dry_run && ((o.calibration.empty() && !inline_intrinsics) ||
-                     (o.camera2gimbal.empty() && !inline_extrinsics))) {
-    std::printf(
-        "--calibration / --camera2gimbal 必填，或用 --vehicle standard3 "
-        "走档案内联值\n");
-    return false;
+  // dry-run 不碰标定：它只读姿态。
+  if (!o.dry_run) {
+    if ((o.calibration.empty() && !o.has_inline_intrinsics) ||
+        (o.camera2gimbal.empty() && !o.has_inline_extrinsics)) {
+      error = "--calibration / --camera2gimbal 必填，或用 --vehicle standard3 "
+              "走档案内联值";
+      return false;
+    }
   }
   return true;
 }
@@ -203,12 +171,13 @@ double now_ms() {
 
 /// 内参：档案内联优先（没有文件路径），否则读 --calibration /
 /// calibration.conf。
-void load_intrinsics_for_run(const Options &options, cv::Mat &camera_matrix,
-                             cv::Mat &distortion) {
-  if (options.calibration.empty() && options.profile.has_value() &&
-      options.profile->has_intrinsics()) {
-    camera_matrix = options.profile->camera_matrix.clone();
-    distortion = options.profile->distortion.clone();
+void load_intrinsics_for_run(const GimbalVerifyOptions &options,
+                             cv::Mat &camera_matrix, cv::Mat &distortion) {
+  if (options.calibration.empty() && options.has_inline_intrinsics) {
+    const auto profile =
+        diesel_vision_frontend::load_vehicle_profile(options.vehicle);
+    camera_matrix = profile.camera_matrix.clone();
+    distortion = profile.distortion.clone();
     return;
   }
   cv::FileStorage file(options.calibration, cv::FileStorage::READ);
@@ -227,12 +196,13 @@ void load_intrinsics_for_run(const Options &options, cv::Mat &camera_matrix,
 
 /// 手眼外参：档案内联优先，否则读 --camera2gimbal / calibration.conf 指向的
 /// YAML。
-void load_extrinsics_for_run(const Options &options, cv::Matx33d &rotation,
-                             cv::Vec3d &translation) {
-  if (options.camera2gimbal.empty() && options.profile.has_value() &&
-      options.profile->has_extrinsics()) {
-    rotation = options.profile->extrinsics_R;
-    translation = options.profile->extrinsics_t;
+void load_extrinsics_for_run(const GimbalVerifyOptions &options,
+                             cv::Matx33d &rotation, cv::Vec3d &translation) {
+  if (options.camera2gimbal.empty() && options.has_inline_extrinsics) {
+    const auto profile =
+        diesel_vision_frontend::load_vehicle_profile(options.vehicle);
+    rotation = profile.extrinsics_R;
+    translation = profile.extrinsics_t;
     return;
   }
   cv::FileStorage file(options.camera2gimbal, cv::FileStorage::READ);
@@ -258,12 +228,103 @@ void load_extrinsics_for_run(const Options &options, cv::Matx33d &rotation,
   }
 }
 
+int run_dry_run_impl(const GimbalVerifyOptions &options);
+
+/// dry-run：只读姿态样本，不建立发送线程、不 armed、绝不 queue mode=4。
+/// 不要求链路 Active（姿态帧到达即可），超时则报错退出 1。
+int run_dry_run(const GimbalVerifyOptions &options) {
+  try {
+    return run_dry_run_impl(options);
+  } catch (const std::exception &failure) {
+    // 串口打不开之类的问题也要干净退出，不能让异常穿透成 abort。
+    std::printf("dry-run 打开链路失败（%s）：%s\n", options.link.c_str(),
+                failure.what());
+    return kExitRuntime;
+  }
+}
+
+int run_dry_run_impl(const GimbalVerifyOptions &options) {
+  diesel::platform::link::UsbCdcPort port(options.link);
+  diesel::platform::link::RoboLinkHostLink link(port);
+  std::printf("dry-run：只读姿态，不发控制（不 armed、不发 mode=4）。\n");
+  const double deadline =
+      now_ms() + static_cast<double>(options.pose_timeout_ms);
+  diesel::platform::link::HostLinkState state =
+      diesel::platform::link::HostLinkState::Disconnected;
+  int samples = 0;
+  double yaw = 0.0, pitch = 0.0;
+  while (now_ms() < deadline) {
+    state = link.step(static_cast<std::uint64_t>(now_ms()));
+    if (const auto &attitude = link.latest_attitude();
+        attitude.has_value() && attitude->attitude.attitude_valid &&
+        attitude->attitude.imu_state == 1) {
+      quat_to_yaw_pitch(attitude->attitude.quaternion_wxyz, &yaw, &pitch);
+      std::printf("  yaw=%.2f pitch=%.2f\n", yaw, pitch);
+      if (++samples >= 3) {
+        break;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  std::printf("link state = %d (3=Active)，姿态样本 %d 个\n",
+              static_cast<int>(state), samples);
+  if (samples == 0) {
+    std::printf("dry-run 超时：%d ms 内没等到有效姿态（检查串口/电控/线序）\n",
+                options.pose_timeout_ms);
+    return kExitRuntime;
+  }
+  std::printf("dry-run 结束：未接管云台，未发送任何控制帧。\n");
+  return kExitOk;
+}
+
+/// 发送线程的 RAII 守卫：任何 return 路径（含外参加载失败 return 3、
+/// 有效点不足 return 1）都会停线程并 join，不再走 std::thread 析构 abort。
+struct SenderGuard {
+  std::atomic<bool> stop{false};
+  std::thread thread;
+  SenderGuard() = default;
+  SenderGuard(const SenderGuard &) = delete;
+  SenderGuard &operator=(const SenderGuard &) = delete;
+  ~SenderGuard() {
+    stop.store(true);
+    if (thread.joinable()) {
+      thread.join();
+    }
+  }
+};
+
 } // namespace
 
 int main(int argc, char **argv) {
-  Options o;
-  if (!parse(argc, argv, o))
-    return 2;
+  GimbalVerifyOptions o;
+  std::string error;
+  if (!parse_gimbal_verify_args(argc, argv, o, error)) {
+    std::printf("%s\n", error.c_str());
+    usage();
+    return kExitUsage;
+  }
+  if (o.help) {
+    usage();
+    return kExitOk;
+  }
+  if (!validate_gimbal_verify_options(o, error)) {
+    std::printf("%s\n", error.c_str());
+    usage();
+    return kExitUsage;
+  }
+  if (!resolve_run_inputs(o, error)) {
+    std::printf("%s\n", error.c_str());
+    usage();
+    return kExitUsage;
+  }
+
+  // dry-run 在**任何**发送线程/接管动作之前返回：不碰相机、不碰 mode=4。
+  // 判定来自纯函数 plan_gimbal_session()，单测钉住"dry-run 不 posts_control"。
+  const diesel_vision_tools::GimbalSessionPlan session =
+      plan_gimbal_session(o.dry_run);
+  if (!session.posts_control) {
+    return run_dry_run(o);
+  }
 
   diesel::platform::link::UsbCdcPort port(o.link);
   diesel::platform::link::RoboLinkHostLink link(port);
@@ -282,14 +343,13 @@ int main(int argc, char **argv) {
   if (state != diesel::platform::link::HostLinkState::Active) {
     std::printf(
         "链路没到 Active，退出（先确认电控在跑、串口没被别的程序占用）\n");
-    return 1;
+    return kExitRuntime;
   }
 
   // ---- 发送线程：100 Hz 持续发当前目标 ----
   // 注意：RoboLinkHostLink 只有一个收发通道，**只能由一个线程碰**。
   // 主线程要的姿态从下面这个快照里读，否则两个线程同时 step() 会把堆写坏。
   std::atomic<double> cmd_yaw{0.0}, cmd_pitch{0.0};
-  std::atomic<bool> sender_stop{false};
   std::atomic<bool> withdraw{true}; // 先按"撤销"发，等拿到起始姿态再 armed
   std::atomic<bool> armed{false};
   struct AttitudeSnap {
@@ -300,8 +360,9 @@ int main(int argc, char **argv) {
   };
   std::mutex att_mutex;
   AttitudeSnap att_snap;
-  std::thread sender([&] {
-    while (!sender_stop.load()) {
+  SenderGuard sender;
+  sender.thread = std::thread([&] {
+    while (!sender.stop.load()) {
       const auto ms = static_cast<std::uint64_t>(now_ms());
       link.step(ms);
       if (const auto &a = link.latest_attitude(); a.has_value() &&
@@ -350,35 +411,25 @@ int main(int argc, char **argv) {
     }
     if (!got) {
       std::printf("拿不到姿态，退出\n");
-      return 1;
+      return kExitRuntime;
     }
   }
   cmd_yaw.store(yaw0);
   cmd_pitch.store(pitch0);
   withdraw.store(false);
-  armed.store(true);
+  armed.store(session.arms_gimbal);
   std::printf("起始姿态 yaw=%.2f° pitch=%.2f°（已接管，目标=当前）\n", yaw0,
               pitch0);
-  std::printf("允许范围 yaw ±%.0f°、pitch ±%.0f°，单步 ≤%.0f°\n", o.yaw_span,
-              o.pitch_span, o.step_deg);
-
-  if (o.dry_run) {
-    std::printf("dry-run：只读姿态，不发控制。\n");
-    for (int i = 0; i < 50; ++i) {
-      double y = 0.0, p = 0.0;
-      bool valid = false;
-      {
-        std::lock_guard<std::mutex> lock(att_mutex);
-        if (att_snap.valid) {
-          quat_to_yaw_pitch(att_snap.q, &y, &p);
-          valid = true;
-        }
-      }
-      if (valid && i % 10 == 0)
-        std::printf("  yaw=%.2f pitch=%.2f\n", y, p);
-      std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
-    return 0;
+  std::printf(
+      "允许范围 yaw ±%.0f°、pitch ±%.0f°，单步 ≤%.0f°（大目标自动拆步）\n",
+      o.yaw_span, o.pitch_span, o.step_deg);
+  std::printf("绝对 pitch 包线 [%.1f°, %.1f°]\n", o.pitch_min_deg,
+              o.pitch_max_deg);
+  if (!pitch_within_limits(pitch0, o.pitch_min_deg, o.pitch_max_deg)) {
+    std::printf(
+        "起始姿态 pitch=%.2f° 已在绝对包线外，拒绝继续（先人工确认机构）\n",
+        pitch0);
+    return kExitPitchLimit;
   }
 
   // ---- 加载内外参（档案内联值或外部 YAML）----
@@ -388,9 +439,9 @@ int main(int argc, char **argv) {
   try {
     load_intrinsics_for_run(o, K, D);
     load_extrinsics_for_run(o, R_c2g, t_c2g);
-  } catch (const std::exception &error) {
-    std::printf("内外参加载失败: %s\n", error.what());
-    return 3;
+  } catch (const std::exception &failure) {
+    std::printf("内外参加载失败: %s\n", failure.what());
+    return kExitCalibration;
   }
 
   const cv::Size board(o.cols, o.rows);
@@ -432,9 +483,35 @@ int main(int argc, char **argv) {
     cmd_pitch.store(tp);
   };
 
+  /// 大目标拆成 ≤ step_deg 的连续小步，每步仍走 smooth_move（限速+限加速）。
+  /// 返回 false 表示某一步越出绝对 pitch 包线（已打印原因）。
+  auto move_in_steps = [&](double ty, double tp) {
+    std::vector<GimbalStep> steps;
+    try {
+      steps = plan_gimbal_steps(cmd_yaw.load(), cmd_pitch.load(), ty, tp,
+                                o.step_deg);
+    } catch (const std::exception &failure) {
+      std::printf("分步规划失败: %s\n", failure.what());
+      return false;
+    }
+    for (const GimbalStep &step : steps) {
+      if (!pitch_within_limits(step.pitch_deg, o.pitch_min_deg,
+                               o.pitch_max_deg)) {
+        std::printf(
+            "分步目标 pitch=%.2f° 超出绝对包线 [%.1f, %.1f]°，拒绝执行\n",
+            step.pitch_deg, o.pitch_min_deg, o.pitch_max_deg);
+        return false;
+      }
+      smooth_move(step.yaw_deg, step.pitch_deg);
+    }
+    return true;
+  };
+
   auto settle_and_capture = [&](double ty, double tp, cv::Vec3d *center_base,
                                 double *achieved_yaw, double *achieved_pitch) {
-    smooth_move(ty, tp); // 平滑到位（原来是 5°/150 ms 的台阶）
+    if (!move_in_steps(ty, tp)) {
+      return false; // 限位拒绝：由调用方转成退出码 4
+    }
     // 等姿态稳定：连续 0.4 s 变化 < 0.3°
     double last_y = 1e9, last_p = 1e9;
     double stable_since = now_ms();
@@ -510,6 +587,11 @@ int main(int argc, char **argv) {
   for (const auto &[dy, dp] : targets) {
     const double ty = yaw0 + std::clamp(dy, -ys, ys);
     const double tp = pitch0 + std::clamp(dp, -ps, ps);
+    if (!pitch_within_limits(tp, o.pitch_min_deg, o.pitch_max_deg)) {
+      std::printf("扫点目标 pitch=%.2f° 超出绝对包线 [%.1f, %.1f]°，拒绝执行\n",
+                  tp, o.pitch_min_deg, o.pitch_max_deg);
+      return kExitPitchLimit;
+    }
     cv::Vec3d c{0, 0, 0};
     double ay = 0, ap = 0;
     const bool ok = settle_and_capture(ty, tp, &c, &ay, &ap);
@@ -527,13 +609,15 @@ int main(int argc, char **argv) {
   std::this_thread::sleep_for(std::chrono::milliseconds(800));
   withdraw.store(true);
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
-  sender_stop.store(true);
-  sender.join();
+  sender.stop.store(true);
+  if (sender.thread.joinable()) {
+    sender.thread.join();
+  }
   std::printf("\n已回起始姿态并撤销控制（mode=7）\n");
 
   if (centers.size() < 3) {
     std::printf("有效点不足 3 个，无法评估\n");
-    return 1;
+    return kExitRuntime;
   }
   cv::Vec3d mean{0, 0, 0};
   for (const auto &c : centers)
@@ -550,11 +634,12 @@ int main(int argc, char **argv) {
               mean[2]);
   std::printf("离散：RMS %.2f mm，最大 %.2f mm（%zu 个点）\n", rms * 1000,
               worst * 1000, centers.size());
-  std::printf("%s\n", worst * 1000 < 20.0
+  const bool pass = worst * 1000 < 20.0;
+  std::printf("%s\n", pass
                           ? "PASS：外参现场可用（<20 mm）"
                           : "FAIL：外参或姿态有问题，先查符号/时延/板是否被动");
   // MVS SDK 在静态析构阶段退出时偶发段错误（本工具已验证完结果，属收尾问题）。
-  // 这里显式刷缓冲后直接退出，避开 SDK 的析构竞态。
+  // 这里显式刷缓冲后直接退出，避开 SDK 的析构竞态。退出码跟随 PASS/FAIL。
   std::fflush(stdout);
-  std::_Exit(0);
+  std::_Exit(pass ? kExitOk : kExitRuntime);
 }
