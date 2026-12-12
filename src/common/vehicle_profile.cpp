@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include <dlfcn.h>
 #include <opencv2/calib3d.hpp>
 
 namespace diesel_vision_frontend {
@@ -625,15 +626,103 @@ std::string VehicleProfile::describe() const {
   return out.str();
 }
 
+namespace {
+
+/// 本库（或本可执行文件）的真实路径；取不到时返回空串。
+/// 用它的目的：安装期 share 目录由**真实安装位置**推出，而不是把源码绝对
+/// 路径编进库（换机器/只读部署才不会指到不存在的源码树）。
+std::string current_binary_path() {
+  Dl_info info{};
+  if (dladdr(reinterpret_cast<void *>(&vehicle_profile_dir), &info) == 0 ||
+      info.dli_fname == nullptr) {
+    return {};
+  }
+  std::error_code code;
+  const std::filesystem::path resolved =
+      std::filesystem::weakly_canonical(info.dli_fname, code);
+  return code ? std::string(info.dli_fname) : resolved.string();
+}
+
+void warn_source_tree_fallback(const std::string &dir) {
+  static bool warned = false;
+  if (warned) {
+    return;
+  }
+  warned = true;
+  std::cerr
+      << "[vehicle_profile] 未命中环境变量与安装期 share 目录，退回源码树"
+         "兜底路径："
+      << dir
+      << "\n（部署环境请设置 DIESEL_VEHICLE_DIR，或用 install/ 目录运行）\n";
+}
+
+} // namespace
+
+VehicleDirResolution
+choose_vehicle_dir(const std::vector<VehicleDirCandidate> &candidates) {
+  VehicleDirResolution resolution;
+  for (const VehicleDirCandidate &candidate : candidates) {
+    if (candidate.dir.empty()) {
+      continue; // 推导失败的空路径不算一次尝试
+    }
+    resolution.attempts.push_back(candidate.dir);
+    std::error_code code;
+    if (std::filesystem::is_directory(candidate.dir, code)) {
+      resolution.dir = candidate.dir;
+      resolution.source = candidate.source;
+      return resolution;
+    }
+  }
+  std::ostringstream message;
+  message << "找不到兵种档案目录：";
+  if (resolution.attempts.empty()) {
+    message << "没有可用候选路径（环境变量未设置，且构建时未提供兜底目录）";
+  } else {
+    message << "以下路径都不存在：";
+    for (const std::string &attempt : resolution.attempts) {
+      message << "\n  - " << attempt;
+    }
+  }
+  throw VehicleProfileError(message.str());
+}
+
+std::string install_vehicle_dir_from_library(const std::string &library_path) {
+  if (library_path.empty()) {
+    return {};
+  }
+  const std::filesystem::path lib(library_path);
+  const std::filesystem::path lib_dir = lib.parent_path();
+  if (lib_dir.empty()) {
+    return {};
+  }
+  const std::filesystem::path prefix = lib_dir.parent_path();
+  if (prefix.empty()) {
+    return {};
+  }
+  return (prefix / "share" / "diesel_vision_frontend" / "config" / "vehicles")
+      .lexically_normal()
+      .string();
+}
+
 std::string vehicle_profile_dir() {
-  // DIESEL_ 前缀为主，FORAY_ 旧名兼容回退。
+  // ① 环境变量（DIESEL_ 为主，FORAY_ 旧名兼容）：显式覆盖，不检查存在性，
+  //    保持既有部署/测试行为（路径写错时由加载阶段报错）。
   const char *from_env = std::getenv("DIESEL_VEHICLE_DIR");
   if (from_env == nullptr || *from_env == '\0')
     from_env = std::getenv("FORAY_VEHICLE_DIR");
   if (from_env != nullptr && *from_env != '\0') {
     return from_env;
   }
-  return kDefaultVehicleDir;
+  // ② 安装期 share 目录（由本库真实位置推出）→ ③ 源码树兜底（开发机）。
+  const std::vector<VehicleDirCandidate> candidates{
+      {install_vehicle_dir_from_library(current_binary_path()),
+       VehicleDirSource::InstallShare},
+      {kDefaultVehicleDir, VehicleDirSource::SourceTree}};
+  const VehicleDirResolution resolved = choose_vehicle_dir(candidates);
+  if (resolved.source == VehicleDirSource::SourceTree) {
+    warn_source_tree_fallback(resolved.dir);
+  }
+  return resolved.dir;
 }
 
 std::string vehicle_profile_path(std::string_view name) {

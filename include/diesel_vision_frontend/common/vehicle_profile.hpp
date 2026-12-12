@@ -127,9 +127,40 @@ struct VehicleProfile {
   std::string warning_text() const;
 };
 
-/// 车种配置目录：环境变量 DIESEL_VEHICLE_DIR（旧名 FORAY_VEHICLE_DIR 兼容）
-/// 优先（相对路径按当前目录解析）， 否则用编译期默认的
-/// \`<package>/config/vehicles\`。
+/// 档案目录的来源。解析顺序固定：环境变量 → 安装 share 目录 → 源码树兜底。
+enum class VehicleDirSource { Environment, InstallShare, SourceTree };
+
+/// 一个候选目录及其来源（纯数据，便于单测构造）。
+struct VehicleDirCandidate {
+  std::string dir;
+  VehicleDirSource source = VehicleDirSource::SourceTree;
+};
+
+struct VehicleDirResolution {
+  std::string dir; ///< 命中的目录
+  VehicleDirSource source = VehicleDirSource::SourceTree;
+  std::vector<std::string> attempts; ///< 全部尝试过的路径（含未命中）
+};
+
+/// 纯函数：按给定顺序返回第一个存在的候选目录；全部不存在时抛
+/// VehicleProfileError，消息里列出所有尝试路径（不再静默使用坏路径）。
+/// 不读环境变量、不碰全局状态，可直接单测。
+VehicleDirResolution
+choose_vehicle_dir(const std::vector<VehicleDirCandidate> &candidates);
+
+/// 纯函数：由本库/可执行文件路径反推安装期 share 目录：
+/// \`<prefix>/lib/libdiesel_vision_frontend.so\` →
+/// \`<prefix>/share/diesel_vision_frontend/config/vehicles\`。
+/// 路径为空或无父目录时返回空串（调用方按未命中处理）。
+std::string install_vehicle_dir_from_library(const std::string &library_path);
+
+/// 车种配置目录。解析顺序：
+///   ① 环境变量 DIESEL_VEHICLE_DIR（旧名 FORAY_VEHICLE_DIR 兼容；显式覆盖，
+///      不检查存在性，保持既有部署行为）；
+///   ② 安装期 share 目录（由本库真实路径推出，不再把源码绝对路径编进库）；
+///   ③ 源码树目录 \`<package>/config/vehicles\`，仅在开发机命中，命中时打一次
+///      警告；
+///   ④ 全都不存在时抛 VehicleProfileError 并列出全部尝试路径。
 std::string vehicle_profile_dir();
 
 /// 车种配置文件路径：\`<dir>/<name>.conf\`。name 含路径分隔符时抛
