@@ -241,7 +241,28 @@ D `game` · E `context` · F `temporal`。
 
 ## 纪律
 
+### 两条工程约束（踩过坑，务必遵守）
 
+**E1 结构体 ABI 变更须联动重编**
+
+`Observation` 等跨仓结构体末尾加字段会改变 `sizeof`。若 `install/` 里的旧 `.so` 在 `LD_LIBRARY_PATH` 中先于 build 树生效，测试二进制会按**旧布局**解释结构体，表现为用例**假失败**（2026-12-12 实测过一次，刷新 `install` 后即恢复）。
+
+改动跨仓结构体的 PR，须在同一工作区**联动 `colcon build` 前后端**，不得只编一侧就跑测试。
+
+**E2 报测试数字必须给命令与口径**
+
+历史上出现过 `88 / 93 / 116 / 123` 用例数、`12 / 14 / 15` 目标数对不上的情况，原因是 build 目录残留历史 XML、以及是否安装 MVS SDK 影响条件目标。
+
+一律用命令口径并注明环境：
+
+```bash
+ctest -N                                              # 目标数
+cat build/<pkg>/test_results/**/*.gtest.xml | grep -c '<testcase'   # 用例数
+```
+
+> 本机装 MVS SDK 时目标数为 15，无 MVS 时为 14；gtest 用例数不受影响。
+
+---
 
 - `WorldSnapshot` 的 schema **必须与仿真输出完全一致**，否则离线闭环断裂
 
