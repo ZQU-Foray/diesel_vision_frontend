@@ -148,10 +148,14 @@ struct VehicleDirResolution {
 VehicleDirResolution
 choose_vehicle_dir(const std::vector<VehicleDirCandidate> &candidates);
 
-/// 纯函数：由本库/可执行文件路径反推安装期 share 目录：
-/// \`<prefix>/lib/libdiesel_vision_frontend.so\` →
-/// \`<prefix>/share/diesel_vision_frontend/config/vehicles\`。
-/// 路径为空或无父目录时返回空串（调用方按未命中处理）。
+/// 纯函数：由本库/可执行文件路径反推安装期 share 目录，认两种布局：
+///   * \`<prefix>/lib/libdiesel_vision_frontend.so\` →
+///     \`<prefix>/share/diesel_vision_frontend/config/vehicles\`
+///   * Debian 多架构 \`<prefix>/lib/<multiarch>/libdiesel_vision_frontend.so\`
+///     （如 \`lib/x86_64-linux-gnu\`）→ 同样落到
+///     \`<prefix>/share/diesel_vision_frontend/config/vehicles\`
+/// 只做路径字符串判断，不依赖真实文件系统。路径为空或无父目录时返回空串
+/// （调用方按未命中处理）。
 std::string install_vehicle_dir_from_library(const std::string &library_path);
 
 /// 车种配置目录。解析顺序：

@@ -695,7 +695,17 @@ std::string install_vehicle_dir_from_library(const std::string &library_path) {
   if (lib_dir.empty()) {
     return {};
   }
-  const std::filesystem::path prefix = lib_dir.parent_path();
+  // prefix 推导要认两种安装布局（纯字符串判断，不碰文件系统，便于单测）：
+  //   ① <prefix>/lib/libx.so —— lib 的父目录就是 prefix；
+  //   ② Debian 多架构 <prefix>/lib/<multiarch>/libx.so
+  //      （如 lib/x86_64-linux-gnu）—— 这里 lib_dir 是
+  //      <prefix>/lib/<multiarch>， lib_dir 的父目录才叫 lib，真正的 prefix
+  //      还要再上一级。
+  // 只多判一层：lib_dir 自己不是 lib、而它的父目录叫 lib 时，取父目录的父目录。
+  std::filesystem::path prefix = lib_dir.parent_path();
+  if (lib_dir.filename() != "lib" && prefix.filename() == "lib") {
+    prefix = prefix.parent_path();
+  }
   if (prefix.empty()) {
     return {};
   }

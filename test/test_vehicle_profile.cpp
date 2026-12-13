@@ -386,6 +386,25 @@ TEST(VehicleProfileDirResolutionTest, InstallDirIsDerivedFromRealLibraryPath) {
       install_vehicle_dir_from_library("libdiesel_vision_frontend.so").empty());
 }
 
+// 评审 P2-3：Debian 多架构把库装在 lib/<multiarch>/ 下，只取 lib 的父目录会把
+// prefix 推成 <prefix>/lib，share 目录就找不到。
+TEST(VehicleProfileDirResolutionTest,
+     InstallDirIsDerivedFromDebianMultiarchLayout) {
+  EXPECT_EQ(
+      install_vehicle_dir_from_library("/opt/ws/install/lib/x86_64-linux-gnu/"
+                                       "libdiesel_vision_frontend.so"),
+      "/opt/ws/install/share/diesel_vision_frontend/config/vehicles");
+  // aarch64（Jetson）同一套布局
+  EXPECT_EQ(install_vehicle_dir_from_library(
+                "/usr/lib/aarch64-linux-gnu/libdiesel_vision_frontend.so"),
+            "/usr/share/diesel_vision_frontend/config/vehicles");
+  // 可执行文件装在 lib/<pkg>/ 下（本仓工具的真实位置）时 prefix 不受影响
+  EXPECT_EQ(install_vehicle_dir_from_library(
+                "/opt/ws/install/lib/diesel_vision_frontend/"
+                "diesel_vision_frontend_camera_debug"),
+            "/opt/ws/install/share/diesel_vision_frontend/config/vehicles");
+}
+
 TEST(VehicleProfileDirResolutionTest,
      EnvironmentVariableStillOverridesEverything) {
   ScopedTempDir env_dir("vr_env");
