@@ -44,10 +44,18 @@ config 目录，若立刻把档案整体迁走，前端仓就无法独立构建�
 |---|---|---|
 | `standard3.conf` | 标准步兵 3 号（默认 `kDefaultVehicleName`） | 1440x1080 / Hikrobot MV-CS016-10UC，内联内参与手眼外参，实机标定 |
 | `infantry.conf` | 步兵 | 与 standard3 共用同一台相机与标定值，未单独重标 |
-| `heavy.conf` | 重装 | 同上：沿用 standard3 的相机与内参 |
-| `hero.conf` | 英雄 | 无实机相机，分辨率/内参全是占位，`intrinsics_status = uncalibrated` |
-| `sentry.conf` | 哨兵 | 无实机相机，分辨率/内参全是占位，`intrinsics_status = uncalibrated` |
+| `heavy.conf` | 重装 | **占位档案**：沿用 standard3 的相机与内参；当前模型不识别重装（`target_type` 只输出哨兵/步兵），板尺寸仍抄的是小板，启用前须重训 + 改大板尺寸 + 补标定 |
+| `hero.conf` | 英雄 | **占位档案**：无实机相机，分辨率/内参全是占位、`intrinsics_status = uncalibrated`；当前模型不识别英雄，启用前须重训 + 改大板尺寸 + 补标定 |
+| `sentry.conf` | 哨兵 | **占位档案**：无实机相机，分辨率/内参全是占位、`intrinsics_status = uncalibrated`（模型能识别哨兵，但本档案没有真实内参，见下节 PnP 说明） |
 | `template.conf` | —— | 新兵种拷贝模板，不参与运行 |
 
 新增/修改兵种档案的字段语义见 `include/diesel_vision_frontend/common/vehicle_profile.hpp`；
 换兵种只换 conf，不改代码。
+
+## 兵种范围（本期）
+
+模型兵种分支只有 **哨兵 / 步兵** 两个通道，`target_type` 的实际取值是 `0` 哨兵、
+`1` 步兵；`2` 重装是**协议预留值**，当前模型未训练该类、不会产生（见
+`include/diesel_vision_frontend/common/observation.hpp`）。因此 `heavy.conf` /
+`hero.conf` 只是"按名引用时给保守默认值"的占位档案，不代表这两个兵种已被识别；
+它们与 `sentry.conf` 的 `intrinsics_status = uncalibrated` 都保持原样。

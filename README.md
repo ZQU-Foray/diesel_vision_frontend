@@ -34,6 +34,7 @@ src/
 
 对外输出逐帧 `Observation`（相机系位置、板法向、置信度）；多源融合、跟踪与 `WorldSnapshot` 生成归 `diesel_vision_backend`。
 单模型输出提供兵种候选 `target_type`，不提供稳定局部板号，因此 `armor_id=-1`；后端按几何关联。颜色未经独立验收时为 `Unknown`。
+`target_type` 本期**只输出 `0` 哨兵 / `1` 步兵**：模型兵种分支只有这两个通道；`2` 重装是**协议预留值**（当前模型未训练该类，不会产生），`-1` 为未知。重装/英雄档案因此是占位档案，见 [config/vehicles/README.md](config/vehicles/README.md)。
 位置与法向均在相机坐标系输出；PnP 的相机系旋转先求法向，云台外参只用于独立的云台系结果，不能混用。
 
 ---
@@ -69,7 +70,7 @@ src/
 | 通道 | 含义 |
 |---|---|
 | ch4 / ch5 | **颜色分支**：红 / 蓝 |
-| ch6 / ch7 | **兵种分支**：哨兵 / 步兵 |
+| ch6 / ch7 | **兵种分支**：哨兵 / 步兵（本期模型只有这两类） |
 
 - 颜色与兵种**各自 argmax**，不是四个通道联合 argmax（联合 argmax 会把红步兵判成哨兵）；
 - 候选置信度 = `min(颜色分, 兵种分)`，默认候选阈值 **0.30**（`SingleDetectorOptions::conf_thres`）；
