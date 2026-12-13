@@ -78,6 +78,23 @@ src/
   `confirm_color=true`（需先独立验收颜色）才输出红/蓝；
 - 局部板号不提供（`armor_id=-1`），由后端按几何关联。
 
+#### 张量契约与路径解析（换权重前必须核对）
+
+- **输出名固定 `output0`**（`single_detector.cpp` 的 `output_names_`）：模型导出时
+  名字不是 `output0` 就拿不到输出。
+- **输入几何**：默认 **640×480**；写了 `armor.vehicle` 时按档案的
+  `model.input_w` / `model.input_h`（优先级高于 `armor.pose_side`）。帧按**等比**
+  缩放后居中 letterbox，空白补 **114**，再转 RGB 并归一化到 `[0, 1]`。
+- **输出布局判定**（见 `detail::detect_output_layout`）：
+  `dims[1] == 20` → channel-first `[1, 20, N]`；`dims[2] == 20` →
+  channel-last `[1, N, 20]`；两个维度都不是 20 → 直接抛 `runtime_error` 并打印
+  实际形状（**不再**用 `dims[1] <= 32` 猜方向）；两者同时为 20（即 N == 20）→
+  按训练契约取 channel-first，并打一次 WARN 说明布局有歧义。
+- **相对模型路径**：`armor.pose_model` 给相对路径时按**当前工作目录（CWD）**
+  解析——默认前缀 `models/`，可用环境变量 `DIESEL_MODEL_DIR` 覆盖；**不是**相对
+  包目录、也不是相对 `vision.conf` 所在目录。换启动目录会直接找不到权重，部署
+  建议用绝对路径。
+
 ## 多目标检测抽象
 
 前端按「一类目标 = 一个 `Detector` 实现」组织：`TargetClass` 声明类别（装甲板、能量机关、前哨站、基地、未知），
