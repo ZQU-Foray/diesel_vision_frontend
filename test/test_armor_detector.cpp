@@ -115,6 +115,31 @@ TEST(ArmorDetectorTest, KeepsIntrinsicsWhenFrameMatchesCalibration) {
   EXPECT_DOUBLE_EQ(fit.camera_matrix.at<double>(0, 0), 1797.315527);
 }
 
+// 评审 P2-2：两轴比例不同（裁剪或非等比降采样）时 fx/fy 缩放不一致，PnP
+// 距离会有系统性偏差。纯函数只标事实（non_uniform），由 solver_for_frame 首次
+// 遇到时打一次 WARN——不拒绝，因为裁剪可能是有意的。
+TEST(ArmorDetectorTest, FlagsNonUniformIntrinsicsScaling) {
+  const cv::Mat calib = calibration_matrix_1440x1080();
+  // 等比降采样：1440x1080 → 720x540
+  const detail::IntrinsicsFit uniform =
+      detail::fit_camera_matrix(calib, 1440, 1080, 720, 540);
+  ASSERT_TRUE(uniform.valid);
+  EXPECT_TRUE(uniform.scaled);
+  EXPECT_FALSE(uniform.non_uniform);
+  // 只缩宽不缩高：1440x1080 → 720x1080
+  const detail::IntrinsicsFit non_uniform =
+      detail::fit_camera_matrix(calib, 1440, 1080, 720, 1080);
+  ASSERT_TRUE(non_uniform.valid);
+  EXPECT_TRUE(non_uniform.scaled);
+  EXPECT_TRUE(non_uniform.non_uniform);
+  EXPECT_DOUBLE_EQ(non_uniform.scale_x, 0.5);
+  EXPECT_DOUBLE_EQ(non_uniform.scale_y, 1.0);
+  // 尺寸一致与"标定分辨率未知"都不该报非等比：前者 sx=sy=1，后者根本没算比例
+  EXPECT_FALSE(
+      detail::fit_camera_matrix(calib, 1440, 1080, 1440, 1080).non_uniform);
+  EXPECT_FALSE(detail::fit_camera_matrix(calib, 0, 0, 720, 1080).non_uniform);
+}
+
 // 标定分辨率未知时不许瞎猜比例：只如实报告 resolution_known=false。
 TEST(ArmorDetectorTest, UnknownCalibrationResolutionIsNotGuessed) {
   const cv::Mat calib = calibration_matrix_1440x1080();

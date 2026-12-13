@@ -109,6 +109,11 @@ void load_legacy_calibration(const DetectorConfig &config,
 
 namespace detail {
 
+namespace {
+/// 两轴缩放比例的容差：小于它就是数值噪声，不算非等比。
+constexpr double kNonUniformTolerance = 1e-3;
+} // namespace
+
 IntrinsicsFit fit_camera_matrix(const cv::Mat &camera_matrix, int calib_w,
                                 int calib_h, int frame_w, int frame_h) {
   IntrinsicsFit fit;
@@ -134,6 +139,10 @@ IntrinsicsFit fit_camera_matrix(const cv::Mat &camera_matrix, int calib_w,
   fit.resolution_known = true;
   fit.scale_x = static_cast<double>(frame_w) / calib_w;
   fit.scale_y = static_cast<double>(frame_h) / calib_h;
+  // 两轴比例不同（裁剪或非等比降采样）时 fx/fy 的缩放不一致，PnP 距离会有
+  // 系统性偏差。仍然照常缩放（裁剪可能是有意的），但把事实标出来交给调用方
+  // 提醒，不静默。
+  fit.non_uniform = std::abs(fit.scale_x - fit.scale_y) > kNonUniformTolerance;
   if (frame_w == calib_w && frame_h == calib_h) {
     // 尺寸一致：原样使用标定内参（老行为，零开销）。
     fit.camera_matrix = camera_matrix.clone();
@@ -321,6 +330,17 @@ const Solver *ArmorDetector::solver_for_frame(int cols, int rows) {
                 << " 与标定是否一致；沿用原内参，降采样时会算错距离\n";
     }
     return solver_.has_value() ? &*solver_ : nullptr;
+  }
+  if (fit.scaled && fit.non_uniform && !warned_non_uniform_scale_) {
+    // 不拒绝（裁剪/非等比降采样可能是有意的），但必须让人看见：fx/fy 两轴
+    // 缩放不一致，解出来的距离会系统性偏。
+    warned_non_uniform_scale_ = true;
+    std::cerr << "[armor][WARN] 帧 " << cols << "x" << rows << " 与标定分辨率 "
+              << options_.camera_width << "x" << options_.camera_height
+              << " 非等比缩放（sx=" << fixed3(fit.scale_x)
+              << " sy=" << fixed3(fit.scale_y)
+              << "）：fx/fy 缩放不一致，PnP 距离会有系统性偏差；"
+                 "裁剪场景可忽略，否则请改回等比降采样\n";
   }
   if (!fit.scaled)
     return solver_.has_value() ? &*solver_ : nullptr;

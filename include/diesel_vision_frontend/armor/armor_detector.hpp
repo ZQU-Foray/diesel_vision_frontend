@@ -25,6 +25,10 @@ struct IntrinsicsFit {
   bool scaled = false;           ///< true = 帧尺寸与标定分辨率不同，已缩放
   bool valid = false;            ///< true = camera_matrix 可用于建 Solver
   bool resolution_known = false; ///< 标定分辨率是否已知（>0）
+  /// true = 两轴缩放比例差超过 1e-3，即帧尺寸与标定分辨率**非等比**
+  /// （裁剪或非等比降采样）。这种缩放仍然做（裁剪可能是有意的），但 PnP
+  /// 距离会有系统性偏差，调用方应提醒一次，不要静默缩放。
+  bool non_uniform = false;
 };
 
 /// 纯函数：把标定内参 K 缩放到实际帧尺寸。
@@ -34,6 +38,8 @@ struct IntrinsicsFit {
 ///   * 标定分辨率未知（任一 <= 0）：无法核对帧与标定是否一致，本函数不猜
 ///     比例，返回 valid=true / scaled=false / resolution_known=false，由调用
 ///     方决定警告或禁用 PnP。
+///   * 非等比（|sx - sy| > 1e-3）：照常缩放并置 `non_uniform=true`；不拒绝，
+///     但调用方必须提醒"PnP 距离会有系统性偏差"。
 ///   * K 非法（非 3x3 CV_64F、fx/fy/cx/cy 非有限或 fx/fy <= 0）或帧尺寸非法：
 ///     valid=false。
 /// 畸变系数不缩放：它定义在归一化平面，与像素分辨率无关。
@@ -128,6 +134,7 @@ private:
   int frame_solver_rows_ = -1;
   bool warned_unknown_resolution_ = false;
   bool warned_pnp_unavailable_ = false;
+  bool warned_non_uniform_scale_ = false; ///< 非等比缩放只提醒一次
   SingleDetector::Frame last_frame_;
 };
 
