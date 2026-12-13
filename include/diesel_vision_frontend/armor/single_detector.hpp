@@ -1,6 +1,7 @@
 #ifndef DIESEL_VISION_FRONTEND_SINGLE_DETECTOR_HPP
 #define DIESEL_VISION_FRONTEND_SINGLE_DETECTOR_HPP
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -45,6 +46,26 @@ struct LetterboxFit {
 /// 纯函数：只算几何、不碰图像，便于单测钉住退化输入的口径（空帧不除零）。
 LetterboxFit plan_letterbox(int frame_w, int frame_h, int canvas_w,
                             int canvas_h);
+
+/// 输出张量的布局判定结果：`[1, rows, count]`（channel-first）或
+/// `[1, count, rows]`（channel-last）。
+struct OutputLayout {
+  bool channel_first = false; ///< true = `[1, 20, N]`；false = `[1, N, 20]`
+  int rows = 0;               ///< 通道数；命中契约时恒为 20
+  int count = 0;              ///< 候选数 N
+  bool ambiguous = false;     ///< dims[1] 与 dims[2] 同时等于 20，形状分不清
+  bool ok = false;            ///< false = 不满足 20 通道契约，调用方必须报错
+};
+
+/// 纯函数：按已知模型契约（20 通道 = 4 框 + 4 分类 + 12 关键点）**显式**判定
+/// 输出布局，不再用 `dims[1] <= 32` 猜方向：
+///   * `dims[1] == 20` → channel-first（`[1, 20, N]`）；
+///   * `dims[2] == 20` → channel-last（`[1, N, 20]`）；
+///   * 两者都不是 20 → `ok=false`（调用方按错误处理，不静默通过）；
+///   * 两者同时是 20（即 N == 20）→ 歧义：按训练契约取 channel-first，
+///     并置 `ambiguous=true` 让调用方打一次 WARN。
+/// 不是 3-D 输出同样返回 `ok=false`。
+OutputLayout detect_output_layout(const std::vector<std::int64_t> &dims);
 
 /// 纯解码：把 [rows, count] 的原始输出（可 channel-first 或 channel-last）转成
 /// ArmorDetection。scale/pad 用于把输入画布坐标还原到原图；不依赖 ONNX，

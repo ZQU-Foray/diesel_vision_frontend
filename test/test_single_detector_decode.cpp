@@ -289,6 +289,62 @@ TEST(SingleDetectorDecode, AmbiguousColorIsUnknown) {
   EXPECT_EQ(armors[0].color, fe::ArmorColor::Unknown);
 }
 
+// 评审 P2-1：布局判据原本用 dims[1] <= 32 猜 channel-first，channel-last 的
+// N 恰好 <= 32 会误判、N == 20 时还能静默通过 "rows == 20"。现在按 20 通道
+// 显式判定，三种形状各自钉死。
+TEST(SingleDetectorOutputLayout, ExplicitTwentyChannelsChannelFirst) {
+  const fe::detail::OutputLayout layout =
+      fe::detail::detect_output_layout({1, 20, 84});
+  ASSERT_TRUE(layout.ok);
+  EXPECT_TRUE(layout.channel_first);
+  EXPECT_FALSE(layout.ambiguous);
+  EXPECT_EQ(layout.rows, 20);
+  EXPECT_EQ(layout.count, 84);
+}
+
+TEST(SingleDetectorOutputLayout, DetectsChannelLastEvenWhenCountBelow32) {
+  // N=8 < 32：旧判据会把 dims[1]=8 当成通道数（channel-first）并报 rows != 20
+  const fe::detail::OutputLayout small =
+      fe::detail::detect_output_layout({1, 8, 20});
+  ASSERT_TRUE(small.ok);
+  EXPECT_FALSE(small.channel_first);
+  EXPECT_EQ(small.rows, 20);
+  EXPECT_EQ(small.count, 8);
+  const fe::detail::OutputLayout large =
+      fe::detail::detect_output_layout({1, 84, 20});
+  ASSERT_TRUE(large.ok);
+  EXPECT_FALSE(large.channel_first);
+  EXPECT_EQ(large.count, 84);
+}
+
+TEST(SingleDetectorOutputLayout, RejectsShapeWithoutTwentyChannels) {
+  for (const std::vector<std::int64_t> &dims :
+       {std::vector<std::int64_t>{1, 32, 84},
+        std::vector<std::int64_t>{1, 84, 32},
+        std::vector<std::int64_t>{1, 0, 0},
+        std::vector<std::int64_t>{1, 21, 84}}) {
+    const fe::detail::OutputLayout layout =
+        fe::detail::detect_output_layout(dims);
+    EXPECT_FALSE(layout.ok) << "dims[0]=" << dims[0] << " dims[1]=" << dims[1]
+                            << " dims[2]=" << dims[2];
+  }
+  // 非 3-D 输出同样不满足契约
+  EXPECT_FALSE(fe::detail::detect_output_layout({1, 20, 84, 1}).ok);
+  EXPECT_FALSE(fe::detail::detect_output_layout({20, 84}).ok);
+}
+
+TEST(SingleDetectorOutputLayout, FlagsAmbiguousShapeAndPrefersContract) {
+  // dims[1] == dims[2] == 20：形状分不清方向，按训练契约取 channel-first 并置
+  // ambiguous，让调用方打一次 WARN。
+  const fe::detail::OutputLayout layout =
+      fe::detail::detect_output_layout({1, 20, 20});
+  ASSERT_TRUE(layout.ok);
+  EXPECT_TRUE(layout.ambiguous);
+  EXPECT_TRUE(layout.channel_first);
+  EXPECT_EQ(layout.rows, 20);
+  EXPECT_EQ(layout.count, 20);
+}
+
 TEST(SingleDetectorDecode, HighScoreColorRemainsUnknownByDefault) {
   auto data = make_channel_first(1);
   set_row(data, 1, 0, 0, 150.0F);

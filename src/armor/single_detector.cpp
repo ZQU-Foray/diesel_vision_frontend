@@ -9,7 +9,9 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace diesel_vision_frontend {
@@ -29,6 +31,21 @@ struct Candidate {
   ArmorColor color = ArmorColor::Blue;
   std::array<cv::Point2f, 4> corners{};
 };
+
+/// 已知模型契约的输出通道数：4 框 + 4 分类 + 4x(x, y, vis)。
+constexpr std::int64_t kOutputChannels = 20;
+
+/// 形状转文本，只用于报错与 WARN（`[1, 20, 84]`）。
+std::string describe_shape(const std::vector<std::int64_t> &dims) {
+  std::string text = "[";
+  for (std::size_t i = 0; i < dims.size(); ++i) {
+    if (i != 0)
+      text += ", ";
+    text += std::to_string(dims[i]);
+  }
+  text += "]";
+  return text;
+}
 
 /// 角点可见度阈值：沿用旧双模型链路的既有口径——dual_detector.cpp 里
 /// 「任一 vis < 0.5 就整块丢弃」；侧板/出画面/被遮挡时角点会被盖住，硬送
@@ -110,6 +127,29 @@ LetterboxFit plan_letterbox(int frame_w, int frame_h, int canvas_w,
   fit.pad_y = (canvas_h - fit.content_h) / 2;
   fit.ok = true;
   return fit;
+}
+
+OutputLayout detect_output_layout(const std::vector<std::int64_t> &dims) {
+  OutputLayout layout;
+  if (dims.size() != 3)
+    return layout;
+  // 只认已知模型契约的 20 通道。不再用 dims[1] <= 32 猜方向：channel-last 的
+  // N 若恰好 <= 32 会被猜成 channel-first，N == 20 时甚至能骗过 "rows == 20"
+  // 检查，把布局错误静默放过去。
+  const bool first_is_channels = dims[1] == kOutputChannels;
+  const bool last_is_channels = dims[2] == kOutputChannels;
+  if (!first_is_channels && !last_is_channels)
+    return layout; // 两者都不是 20：不满足契约，调用方必须报错
+  layout.ambiguous = first_is_channels && last_is_channels;
+  // 歧义（N == 20）时按训练契约取 channel-first：[1, 20, N]。
+  layout.channel_first = first_is_channels;
+  layout.rows = static_cast<int>(kOutputChannels);
+  const std::int64_t candidate_count = layout.channel_first ? dims[2] : dims[1];
+  if (candidate_count < 0 || candidate_count > std::numeric_limits<int>::max())
+    return layout; // 候选数越界：形状不可信，按未命中契约处理
+  layout.count = static_cast<int>(candidate_count);
+  layout.ok = true;
+  return layout;
 }
 
 std::vector<ArmorDetection>
@@ -256,16 +296,25 @@ public:
     const auto dims = info_out.GetShape();
     if (dims.size() != 3)
       throw std::runtime_error("single detector expects a 3-D output");
-    const bool channel_first = dims[1] <= 32;
-    const int rows = static_cast<int>(channel_first ? dims[1] : dims[2]);
-    const int count = static_cast<int>(channel_first ? dims[2] : dims[1]);
-    // 模型契约检查：本前端按 20 行（4框+4类别+12关键点）解码；换权重输出布局
-    // 形状检查；类别语义另按已验收权重的联合四类契约解码。
-    if (rows != 20)
+    // 布局按 20 通道显式判定：channel-first = [1, 20, N]，channel-last =
+    // [1, N, 20]。两个维度都不是 20 就报错，不用 <= 32 猜、也不静默通过。
+    const detail::OutputLayout layout = detail::detect_output_layout(dims);
+    if (!layout.ok)
       throw std::runtime_error(
-          "single detector model contract: expected 20 output rows "
-          "(4 box + 4 class + 12 keypoint), got " +
-          std::to_string(rows));
+          "single detector model contract: expected 20 output channels "
+          "(4 box + 4 class + 12 keypoint) in dims[1] or dims[2], got " +
+          describe_shape(dims));
+    if (layout.ambiguous && !warned_ambiguous_layout_) {
+      // N == 20 时两种布局在形状上不可区分：按训练契约取 channel-first，
+      // 但要说清楚，别让换了权重的人以为已经核对过。
+      warned_ambiguous_layout_ = true;
+      std::cerr << "[single_detector][WARN] 输出形状 " << describe_shape(dims)
+                << " 的 dims[1] 与 dims[2] 都是 20，布局有歧义；按训练契约取"
+                   " channel-first（[1, 20, N]）解码\n";
+    }
+    const bool channel_first = layout.channel_first;
+    const int rows = layout.rows;
+    const int count = layout.count;
     frame.armors = detail::decode_pose_output(
         outputs[0].GetTensorData<float>(), rows, count, channel_first, scale,
         pad_x, pad_y, conf_, iou_, color_margin_, confirm_color_);
@@ -295,6 +344,7 @@ private:
   float color_margin_;
   bool confirm_color_;
   bool warned_empty_frame_ = false;
+  bool warned_ambiguous_layout_ = false;
 };
 
 SingleDetector::SingleDetector(const SingleDetectorOptions &options)
