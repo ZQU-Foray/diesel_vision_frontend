@@ -126,6 +126,14 @@ armor.pose_model = /path/pose.onnx
 无法独立构建与测试，因此暂留副本，迁移条件与消费方清单见
 [config/vehicles/README.md](config/vehicles/README.md)。
 
+#### 已知限制（兵种档案）
+
+- `sentry.conf` 与 `hero.conf` 是**占位档案**（`intrinsics_status = uncalibrated`，
+  相机型号是 `TODO`）：使用它们时 **PnP 被显式禁用**（不臆造内参），
+  `Observation` 只能输出像素四角，`pose_valid` / `normal_valid` 恒为 false、
+  `xyz_camera` 全 0。
+- 只有 `standard3` / `infantry` / `heavy` 是 `calibrated`，可用 PnP。
+
 ### 检测器注册的显式入口
 
 注册仍靠 `DIESEL_REGISTER_DETECTOR` 的静态初始化（共享库/插件路径行为不变）。

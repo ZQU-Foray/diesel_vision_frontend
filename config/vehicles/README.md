@@ -59,3 +59,12 @@ config 目录，若立刻把档案整体迁走，前端仓就无法独立构建�
 `include/diesel_vision_frontend/common/observation.hpp`）。因此 `heavy.conf` /
 `hero.conf` 只是"按名引用时给保守默认值"的占位档案，不代表这两个兵种已被识别；
 它们与 `sentry.conf` 的 `intrinsics_status = uncalibrated` 都保持原样。
+
+## PnP 与占位档案
+
+`ArmorDetector` 装配时只看档案声明的内参状态：`intrinsics_status = calibrated`
+才带 `camera_matrix`/`distortion` 建 `Solver`；`uncalibrated` 时置
+`pnp_disabled = true`，**不臆造内参**，只输出像素四角（`pose_valid` /
+`normal_valid` 恒为 false）。因此 `sentry.conf`（哨兵能识别，但本档案没有真实
+内参）与 `hero.conf`（英雄本期模型也识别不到）在使用时 PnP 被显式禁用；能出
+位姿的只有 `standard3` / `infantry` / `heavy` 三个 calibrated 档案。
