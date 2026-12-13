@@ -60,6 +60,10 @@ src/
 - **新代码引入即编译告警**（`-Wdeprecated-declarations`），CI 与本地都能看到；
 - 告警抑制只发生在旧链路自身的实现 TU（文件内 `#pragma`）与两个旧链路测试目标
   （`-Wno-deprecated-declarations`），没有全局关闭。
+- **后续清理建议**：迁移期结束后，旧链路应当用**编译开关**（例如
+  `-DDIESEL_ENABLE_DEPRECATED_DUAL_DETECTOR=OFF`）整块剔出构建，而不是长期只靠
+  `[[deprecated]]` 告警——告警只约束新代码，旧工具与旧测试目标还会一直把代码留在
+  构建里。
 
 `sp_lightbar_geometry` 仅是历史仿真适配工具，真实链路不使用灯条端点。海康相机调试工具只采图、检测并可选显示相机系 PnP；实机外参与时间对齐仍需验收。
 
