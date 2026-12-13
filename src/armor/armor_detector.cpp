@@ -105,6 +105,18 @@ void load_legacy_calibration(const DetectorConfig &config,
   options.pnp_note = "内参来自 armor.calibration";
 }
 
+/// 构造期前置校验 + 归一化，**必须早于 ORT 会话建立**（见 ArmorDetector 构造
+/// 函数的成员初始化顺序）：内参与畸变不成对属于配置级错误，先抛它才能在无模型
+/// 文件的环境里被测到（否则会被 "加载 ONNX 失败" 盖住，测试只能 SKIP）。
+/// 错误文本保持不变，调用方已有的依赖不受影响。
+ArmorDetectorOptions prepare_options(ArmorDetectorOptions options) {
+  if (options.camera_matrix.has_value() != options.distortion.has_value()) {
+    throw std::invalid_argument(
+        "detector 'armor' needs both camera_matrix and distortion, or neither");
+  }
+  return options;
+}
+
 } // namespace
 
 namespace detail {
@@ -269,15 +281,13 @@ ArmorDetectorOptions::from_config(const DetectorConfig &config,
 }
 
 ArmorDetector::ArmorDetector(ArmorDetectorOptions options)
-    : options_(std::move(options)),
+    // options_ 先于 single_ 初始化：prepare_options 里的成对校验因此发生在建
+    // ORT 会话之前，配置错误不依赖模型文件就能被测到。
+    : options_(prepare_options(std::move(options))),
       single_(std::make_unique<SingleDetector>(SingleDetectorOptions{
           options_.pose_model, options_.resolved_pose_geometry().input_w,
           options_.resolved_pose_geometry().input_h,
           options_.intra_op_threads})) {
-  if (options_.camera_matrix.has_value() != options_.distortion.has_value()) {
-    throw std::invalid_argument(
-        "detector 'armor' needs both camera_matrix and distortion, or neither");
-  }
   if (options_.pnp_disabled) {
     // 档案 uncalibrated：明确禁用 PnP，绝不拿占位内参凑位姿。
     options_.camera_matrix.reset();

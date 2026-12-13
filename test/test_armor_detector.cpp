@@ -34,15 +34,32 @@ ArmorDetectorOptions fixture_options() {
 
 } // namespace
 
+// 评审 P2-5：这是"只有内参没畸变"的配置级错误，不该被 fixture 拖成 SKIP。
+// 成对校验已前移到加载模型之前（ArmorDetector 先把 options_ 校验完再建 ORT
+// 会话），所以这里**故意不给模型路径**，无模型环境也能测到。
 TEST(ArmorDetectorTest, RejectsHalfCalibration) {
-  ArmorDetectorOptions options = fixture_options();
-  if (options.pose_model.empty() || options.pattern_model.empty()) {
-    GTEST_SKIP() << "Set DIESEL_TEST_POSE_ONNX and DIESEL_TEST_PATTERN_ONNX";
-  }
+  ArmorDetectorOptions options;
   options.camera_matrix = (cv::Mat_<double>(3, 3) << 800.0, 0.0, 640.0, 0.0,
                            800.0, 512.0, 0.0, 0.0, 1.0);
   // 只有内参没有畸变 → 构造期就要报错，不能等到第一帧
   EXPECT_THROW(ArmorDetector{options}, std::invalid_argument);
+}
+
+// 前置校验不能误伤：成对给齐时不该被 "不成对" 拒绝（缺模型会在 ORT 建会话
+// 处失败，那是另一个错误，这里只断言不是 invalid_argument）。
+TEST(ArmorDetectorTest, PairedCalibrationIsNotRejectedByPrecheck) {
+  ArmorDetectorOptions options;
+  options.camera_matrix = (cv::Mat_<double>(3, 3) << 800.0, 0.0, 640.0, 0.0,
+                           800.0, 512.0, 0.0, 0.0, 1.0);
+  options.distortion = zero_distortion();
+  try {
+    const ArmorDetector detector{options};
+    (void)detector;
+  } catch (const std::invalid_argument &error) {
+    FAIL() << "内参与畸变成对给齐时不该被前置校验拒绝: " << error.what();
+  } catch (const std::exception &) {
+    // 期望路径：没有模型文件，ORT 建会话时报错；不属于本用例的检查范围。
+  }
 }
 
 TEST(ArmorDetectorTest,
