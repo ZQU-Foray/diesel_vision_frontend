@@ -22,7 +22,9 @@ src/
 └── common/  多业务检测器注册与配置装配
 ```
 
-公共include已按arm/armor/common分区，仓内调用方已同步更新；历史灯条几何仍仅为仿真辅助，未加入真实检测链。
+公共include已按arm/armor/common分区，仓内调用方已同步更新；**历史灯条几何仍仅为仿真辅助，未加入真实检测链。**
+
+> ⚠️ **BREAKING**：公共头从 `include/diesel_vision_frontend/xxx.hpp` 迁到 `include/diesel_vision_frontend/armor/xxx.hpp` 或 `common/xxx.hpp`，**不保留转发头**。下游按老路径 `#include` 会直接编译失败，需同步改路径。
 
 ## 机械臂观测预研（2026-11-14）
 
