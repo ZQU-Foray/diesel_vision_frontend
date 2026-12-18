@@ -17,10 +17,6 @@ enum class ArmorColor {
   Red,
   Unknown
 }; ///< Unknown=红蓝不可靠，不得据此确认敌我
-/// 板规格。`Big` 当前**没有任何来源**：模型不输出板规格，检测侧恒为
-/// `Small`，枚举值保留供将来模型扩展，不代表已支持重装/英雄。
-enum class ArmorType { Big, Small };
-
 /// 前端输出的逐帧观测，是前端与后端之间唯一的逐帧契约。
 ///
 /// 四角顺序与 `ArmorDetection` 一致：左上、右上、右下、左下。
@@ -48,18 +44,11 @@ struct Observation {
   int armor_id = -1; ///< 局部板号 0..3（与后端同口径）；单模型不识板号时
                      ///< -1，由跟踪按几何推断
   /// 目标兵种类型，与局部板号 `armor_id` **语义分离**（板号是几何/跟踪口径，
-  /// 兵种是类别口径，两者不可互换）：
-  ///   * `0` 哨兵 / `1` 步兵 —— **本期模型实际输出**（兵种分支只有这两个通道，
-  ///     见 single_detector.cpp 的 ch6/ch7 解码）；
-  ///   * `2` 重装 —— **协议预留值**：当前模型未训练该类，不会产生；
-  ///     启用需重训模型（兵种分支扩成三通道）后改解码；
-  ///   * `-1` 未知。
+  /// 兵种是类别口径，两者不可互换）：`0` 哨兵 / `1` 步兵 / `2` 重装 / `-1`
+  /// 未知。
   int target_type = -1;
   std::optional<ArmorColor> armor_color; ///< 检测得到的灯色；非装甲板无值
-  /// 检测得到的板规格；非装甲板无值。`Big` 当前无来源（模型未输出板规格、
-  /// 检测侧恒为 `Small`），枚举保留供将来扩展。
-  std::optional<ArmorType> armor_type;
-  double reprojection_error = 0.0; ///< 像素；无 PnP 时为 0
+  double reprojection_error = 0.0;       ///< 像素；无 PnP 时为 0
 };
 
 /// Observation 的来源取值，避免各处写魔法数字。

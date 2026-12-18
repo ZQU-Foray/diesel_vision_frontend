@@ -12,8 +12,7 @@ namespace diesel_vision_frontend {
 /// 双模型唯一配对后的像素级检测结果；四角顺序为左上、右上、右下、左下。
 struct ArmorDetection {
   std::vector<cv::Point2f> corners;
-  int id = -1; ///< 目标类别：-1 无目标，0 哨兵，1 步兵，2 重装（预留）
-  ArmorType type = ArmorType::Small;
+  int id = -1; ///< 目标类别：-1 无目标，0 哨兵，1 步兵，2 重装
   double confidence = 0.0;
   ArmorColor color = ArmorColor::Unknown;
 };

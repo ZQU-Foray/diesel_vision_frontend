@@ -247,7 +247,7 @@ Date: 2026-11-03
 
 Context: 模型类别曾被当成机器人号码，导致步兵、哨兵 ID 在 Vision 与 Tracker 间不一致。
 
-Decision: `ArmorDetection.id` 统一为有符号类别：`-1` 无有效目标、`0` 哨兵、`1` 步兵、`2` 重装（暂无模型输出）。双模型图案索引同为 `0=哨兵、1=步兵`；旧模型的 1–5 号步兵都转成类别 1，英雄等未支持类别转为 -1 并不进入 PnP。颜色仍由独立字段表示。2026-11-04 根据最新约定将哨兵/步兵的 0/1 顺序对调，覆盖前一天的口径。
+Decision: `ArmorDetection.id` 统一为有符号类别：`-1` 无有效目标、`0` 哨兵、`1` 步兵、`2` 重装。双模型图案索引同为 `0=哨兵、1=步兵`；旧模型的 1–5 号步兵都转成类别 1，其余类别转为 -1 并不进入 PnP。颜色仍由独立字段表示。2026-11-04 根据最新约定将哨兵/步兵的 0/1 顺序对调，覆盖前一天的口径。
 
 Reason: 类别不能代表具体哪辆车；两辆步兵的身份须由后续时序关联决定，不能用同一个类别值冒充唯一轨迹 ID。
 
@@ -285,7 +285,7 @@ Context: `feat/sp-dual-detector-vision` 基于旧 `foray_vision` 命名开发，
 
 Decision: 分支 rebase 到 `dev`，命名统一为 `diesel_vision_frontend`（namespace、include 路径、include guard、
 `DIESEL_TEST_*` 环境变量）；删除 `detector.hpp` / `detector.cpp` / `test_detector.cpp`，
-`ArmorType` / `ArmorColor` / `ArmorDetection` 只由 `armor_detection.hpp` 提供；rebase 前状态留在
+`ArmorColor` / `ArmorDetection` 只由 `armor_detection.hpp` 提供；rebase 前状态留在
 `backup/sp-dual-pre-rebase-1114`。
 
 Reason:

@@ -88,9 +88,7 @@ TEST(ArmorDetectorTest,
     EXPECT_GE(observation.confidence, 0.0);
     EXPECT_LE(observation.confidence, 1.0);
     ASSERT_TRUE(observation.armor_color.has_value());
-    ASSERT_TRUE(observation.armor_type.has_value());
     EXPECT_EQ(*observation.armor_color, detection.color);
-    EXPECT_EQ(*observation.armor_type, detection.type);
     // 无标定时只保证像素四角，位置/法向必须显式标记无效
     EXPECT_FALSE(observation.pose_valid);
     EXPECT_FALSE(observation.normal_valid);

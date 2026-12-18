@@ -184,9 +184,7 @@ decode_pose_output(const float *data, int rows, int count, bool channel_first,
     candidate.color = !confirm_color || std::abs(red - blue) < color_margin
                           ? ArmorColor::Unknown
                           : (red >= blue ? ArmorColor::Red : ArmorColor::Blue);
-    // 兵种分支当前只有 sentry(ch6)/infantry(ch7) 两个通道，所以这里必然落在
-    // 0 哨兵 / 1 步兵。重装/英雄（target_type=2）需要重训模型把兵种分支扩成
-    // 三通道后再改这里；契约见 observation.hpp 的 target_type 注释。
+    // 兵种分支 sentry(ch6) / infantry(ch7) 两通道，对应 0 哨兵 / 1 步兵。
     candidate.kind = sentry >= infantry ? 0 : 1;
     const float cx = static_cast<float>((at(0, i) - pad_x) / scale);
     const float cy = static_cast<float>((at(1, i) - pad_y) / scale);
@@ -222,9 +220,6 @@ decode_pose_output(const float *data, int rows, int count, bool channel_first,
     ArmorDetection armor;
     armor.corners.assign(candidate.corners.begin(), candidate.corners.end());
     armor.id = candidate.kind;
-    // 模型不输出板规格，检测侧恒为 Small；ArmorType::Big 目前无来源（见
-    // observation.hpp），保留枚举只为将来扩展，不改这里的赋值口径。
-    armor.type = ArmorType::Small;
     armor.confidence = candidate.score;
     armor.color = candidate.color;
     armors.push_back(armor);
