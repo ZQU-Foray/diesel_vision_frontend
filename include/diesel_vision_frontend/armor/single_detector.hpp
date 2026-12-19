@@ -13,10 +13,11 @@
 namespace diesel_vision_frontend {
 
 /// 单模型前端：一个 ONNX 同时给出框、四角、颜色与兵种。
-/// 输出契约（与训练导出一致）：[1, 20, N] =
-///   box(4) + 解耦颜色(ch4红/ch5蓝) + 兵种(ch6哨兵/ch7步兵),
-///   blue_infantry)
-///   + 4x(x, y, vis)。
+/// 输出契约（与训练导出一致）：[1, 21, N] =
+///   box(4) + 解耦颜色(ch4红/ch5蓝) + 兵种(ch6哨兵/ch7步兵/ch8重装)
+///   + 4x(x, y, vis)（从 ch9 开始）。
+/// 兼容旧权重：[1, 20, N] = box(4) + 解耦颜色(ch4红/ch5蓝)
+///   + 兵种(ch6哨兵/ch7步兵) + 4x(x, y, vis)（从 ch8 开始）。
 /// 角点顺序沿用 ArmorDetection：左上、右上、右下、左下。
 struct SingleDetectorOptions {
   std::string model;
@@ -50,19 +51,20 @@ LetterboxFit plan_letterbox(int frame_w, int frame_h, int canvas_w,
 /// 输出张量的布局判定结果：`[1, rows, count]`（channel-first）或
 /// `[1, count, rows]`（channel-last）。
 struct OutputLayout {
-  bool channel_first = false; ///< true = `[1, 20, N]`；false = `[1, N, 20]`
-  int rows = 0;               ///< 通道数；命中契约时恒为 20
+  bool channel_first = false; ///< true = `[1, rows, N]`；false = `[1, N, rows]`
+  int rows = 0;               ///< 通道数；命中契约时为 20 或 21
   int count = 0;              ///< 候选数 N
-  bool ambiguous = false;     ///< dims[1] 与 dims[2] 同时等于 20，形状分不清
-  bool ok = false;            ///< false = 不满足 20 通道契约，调用方必须报错
+  bool ambiguous = false;     ///< dims[1] 与 dims[2] 同时是 20/21，形状分不清
+  bool ok = false;            ///< false = 不满足 20/21 通道契约，调用方必须报错
 };
 
-/// 纯函数：按已知模型契约（20 通道 = 4 框 + 4 分类 + 12 关键点）**显式**判定
-/// 输出布局，不再用 `dims[1] <= 32` 猜方向：
-///   * `dims[1] == 20` → channel-first（`[1, 20, N]`）；
-///   * `dims[2] == 20` → channel-last（`[1, N, 20]`）；
-///   * 两者都不是 20 → `ok=false`（调用方按错误处理，不静默通过）；
-///   * 两者同时是 20（即 N == 20）→ 歧义：按训练契约取 channel-first，
+/// 纯函数：按已知模型契约（20 通道 = 4 框 + 4 分类 + 12 关键点；
+/// 21 通道 = 4 框 + 5 分类 + 12 关键点）**显式**判定输出布局，
+/// 不再用 `dims[1] <= 32` 猜方向：
+///   * `dims[1] == 20/21` → channel-first（`[1, rows, N]`）；
+///   * `dims[2] == 20/21` → channel-last（`[1, N, rows]`）；
+///   * 两者都不是 20/21 → `ok=false`（调用方按错误处理，不静默通过）；
+///   * 两者同时是 20/21（即 N == rows）→ 歧义：按训练契约取 channel-first，
 ///     并置 `ambiguous=true` 让调用方打一次 WARN。
 /// 不是 3-D 输出同样返回 `ok=false`。
 OutputLayout detect_output_layout(const std::vector<std::int64_t> &dims);

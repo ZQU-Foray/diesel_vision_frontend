@@ -16,6 +16,12 @@ std::vector<float> make_channel_first(int count) {
   return std::vector<float>(static_cast<std::size_t>(20) * count, 0.0F);
 }
 
+// 21 行输出：box(4) + 解耦颜色(ch4红/ch5蓝) + 兵种(ch6哨兵/ch7步兵/ch8重装)
+// + 4x(x, y, vis)（从 ch9 开始）。
+std::vector<float> make_channel_first_heavy(int count) {
+  return std::vector<float>(static_cast<std::size_t>(21) * count, 0.0F);
+}
+
 void set_row(std::vector<float> &data, int count, int row, int index,
              float value) {
   data[static_cast<std::size_t>(row) * count + index] = value;
@@ -290,7 +296,7 @@ TEST(SingleDetectorDecode, AmbiguousColorIsUnknown) {
 }
 
 // 评审 P2-1：布局判据原本用 dims[1] <= 32 猜 channel-first，channel-last 的
-// N 恰好 <= 32 会误判、N == 20 时还能静默通过 "rows == 20"。现在按 20 通道
+// N 恰好 <= 32 会误判、N == 20 时还能静默通过 "rows == 20"。现在按 20/21 通道
 // 显式判定，三种形状各自钉死。
 TEST(SingleDetectorOutputLayout, ExplicitTwentyChannelsChannelFirst) {
   const fe::detail::OutputLayout layout =
@@ -322,7 +328,7 @@ TEST(SingleDetectorOutputLayout, RejectsShapeWithoutTwentyChannels) {
        {std::vector<std::int64_t>{1, 32, 84},
         std::vector<std::int64_t>{1, 84, 32},
         std::vector<std::int64_t>{1, 0, 0},
-        std::vector<std::int64_t>{1, 21, 84}}) {
+        std::vector<std::int64_t>{1, 22, 84}}) {
     const fe::detail::OutputLayout layout =
         fe::detail::detect_output_layout(dims);
     EXPECT_FALSE(layout.ok) << "dims[0]=" << dims[0] << " dims[1]=" << dims[1]
@@ -360,4 +366,68 @@ TEST(SingleDetectorDecode, HighScoreColorRemainsUnknownByDefault) {
   EXPECT_EQ(armors[0].color, fe::ArmorColor::Unknown);
   EXPECT_EQ(armors[0].id, 0);
   EXPECT_NEAR(armors[0].confidence, 0.95F, 1e-5F);
+}
+
+TEST(SingleDetectorOutputLayout, AcceptsTwentyOneChannelsChannelFirstAndLast) {
+  const auto cf = fe::detail::detect_output_layout({1, 21, 84});
+  ASSERT_TRUE(cf.ok);
+  EXPECT_TRUE(cf.channel_first);
+  EXPECT_FALSE(cf.ambiguous);
+  EXPECT_EQ(cf.rows, 21);
+  EXPECT_EQ(cf.count, 84);
+
+  const auto cl = fe::detail::detect_output_layout({1, 84, 21});
+  ASSERT_TRUE(cl.ok);
+  EXPECT_FALSE(cl.channel_first);
+  EXPECT_FALSE(cl.ambiguous);
+  EXPECT_EQ(cl.rows, 21);
+  EXPECT_EQ(cl.count, 84);
+
+  const auto amb = fe::detail::detect_output_layout({1, 21, 21});
+  ASSERT_TRUE(amb.ok);
+  EXPECT_TRUE(amb.channel_first);
+  EXPECT_TRUE(amb.ambiguous);
+  EXPECT_EQ(amb.rows, 21);
+  EXPECT_EQ(amb.count, 21);
+}
+
+TEST(SingleDetectorDecode, DecodesHeavyKindFrom21Channels) {
+  const int count = 1;
+  auto data = make_channel_first_heavy(count);
+  // 框 100x50 @ (150,125)；红 0.9 / 蓝 0.1；哨兵 0.2 / 步兵 0.3 / 重装 0.8
+  set_row(data, count, 0, 0, 150.0F);
+  set_row(data, count, 1, 0, 125.0F);
+  set_row(data, count, 2, 0, 100.0F);
+  set_row(data, count, 3, 0, 50.0F);
+  set_row(data, count, 4, 0, 0.90F); // 红
+  set_row(data, count, 5, 0, 0.10F); // 蓝
+  set_row(data, count, 6, 0, 0.20F); // 哨兵
+  set_row(data, count, 7, 0, 0.30F); // 步兵
+  set_row(data, count, 8, 0, 0.80F); // 重装
+  // 关键点从 ch9 开始：(100,100)(200,100)(200,150)(100,150)
+  set_row(data, count, 9, 0, 100.0F);
+  set_row(data, count, 10, 0, 100.0F);
+  set_row(data, count, 11, 0, 1.0F);
+  set_row(data, count, 12, 0, 200.0F);
+  set_row(data, count, 13, 0, 100.0F);
+  set_row(data, count, 14, 0, 1.0F);
+  set_row(data, count, 15, 0, 200.0F);
+  set_row(data, count, 16, 0, 150.0F);
+  set_row(data, count, 17, 0, 1.0F);
+  set_row(data, count, 18, 0, 100.0F);
+  set_row(data, count, 19, 0, 150.0F);
+  set_row(data, count, 20, 0, 1.0F);
+
+  const auto armors = fe::detail::decode_pose_output(
+      data.data(), 21, count, true,
+      /*scale=*/0.5, /*pad_x=*/0, /*pad_y=*/0,
+      /*conf=*/0.25F, /*iou=*/0.5F,
+      /*color_margin=*/0.15F, /*confirm_color=*/true);
+  ASSERT_EQ(armors.size(), 1U);
+  EXPECT_EQ(armors[0].id, 2); // 重装
+  EXPECT_EQ(armors[0].color, fe::ArmorColor::Red);
+  EXPECT_NEAR(armors[0].confidence, 0.8F, 1e-5F); // min(颜色, 重装)
+  ASSERT_EQ(armors[0].corners.size(), 4U);
+  EXPECT_NEAR(armors[0].corners[0].x, 200.0F, 1e-3F);
+  EXPECT_NEAR(armors[0].corners[0].y, 200.0F, 1e-3F);
 }
