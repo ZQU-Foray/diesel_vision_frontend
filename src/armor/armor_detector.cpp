@@ -390,7 +390,6 @@ std::vector<Observation> ArmorDetector::detect(const cv::Mat &bgr_image,
     observation.armor_id = -1; // 单模型只识兵种，局部板号交给后端关联
     observation.target_type = armor.id;
     observation.armor_color = armor.color;
-    observation.armor_type = armor.type;
     if (solver != nullptr) {
       const PnPResult pose =
           solver->solve(to_armor_corners(armor.corners), options_.armor_size);

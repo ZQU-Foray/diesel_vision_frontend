@@ -27,15 +27,18 @@ double elapsed_ms(Clock::time_point begin) {
 struct Candidate {
   cv::Rect2f box;
   float score = 0.0F;
-  int kind = 0; // 0 哨兵 1 步兵
+  int kind = 0; // 0 哨兵 1 步兵 2 重装
   ArmorColor color = ArmorColor::Blue;
   std::array<cv::Point2f, 4> corners{};
 };
 
-/// 已知模型契约的输出通道数：4 框 + 4 分类 + 4x(x, y, vis)。
-constexpr std::int64_t kOutputChannels = 20;
+/// 已知模型契约的输出通道数：
+///   20 = 4 框 + 4 分类（红/蓝/哨兵/步兵）+ 12 关键点（旧权重）；
+///   21 = 4 框 + 5 分类（红/蓝/哨兵/步兵/重装）+ 12 关键点。
+constexpr std::int64_t kOutputChannelsLegacy = 20;
+constexpr std::int64_t kOutputChannelsWithHeavy = 21;
 
-/// 形状转文本，只用于报错与 WARN（`[1, 20, 84]`）。
+/// 形状转文本，只用于报错与 WARN（`[1, 21, 84]`）。
 std::string describe_shape(const std::vector<std::int64_t> &dims) {
   std::string text = "[";
   for (std::size_t i = 0; i < dims.size(); ++i) {
@@ -133,17 +136,20 @@ OutputLayout detect_output_layout(const std::vector<std::int64_t> &dims) {
   OutputLayout layout;
   if (dims.size() != 3)
     return layout;
-  // 只认已知模型契约的 20 通道。不再用 dims[1] <= 32 猜方向：channel-last 的
+  // 只认已知模型契约的 20/21 通道。不再用 dims[1] <= 32 猜方向：channel-last 的
   // N 若恰好 <= 32 会被猜成 channel-first，N == 20 时甚至能骗过 "rows == 20"
   // 检查，把布局错误静默放过去。
-  const bool first_is_channels = dims[1] == kOutputChannels;
-  const bool last_is_channels = dims[2] == kOutputChannels;
+  const auto is_channel_count = [](std::int64_t value) {
+    return value == kOutputChannelsLegacy || value == kOutputChannelsWithHeavy;
+  };
+  const bool first_is_channels = is_channel_count(dims[1]);
+  const bool last_is_channels = is_channel_count(dims[2]);
   if (!first_is_channels && !last_is_channels)
-    return layout; // 两者都不是 20：不满足契约，调用方必须报错
+    return layout; // 两者都不是 20/21：不满足契约，调用方必须报错
   layout.ambiguous = first_is_channels && last_is_channels;
-  // 歧义（N == 20）时按训练契约取 channel-first：[1, 20, N]。
+  // 歧义（N == 20/21）时按训练契约取 channel-first：[1, 20/21, N]。
   layout.channel_first = first_is_channels;
-  layout.rows = static_cast<int>(kOutputChannels);
+  layout.rows = static_cast<int>(layout.channel_first ? dims[1] : dims[2]);
   const std::int64_t candidate_count = layout.channel_first ? dims[2] : dims[1];
   if (candidate_count < 0 || candidate_count > std::numeric_limits<int>::max())
     return layout; // 候选数越界：形状不可信，按未命中契约处理
@@ -156,25 +162,31 @@ std::vector<ArmorDetection>
 decode_pose_output(const float *data, int rows, int count, bool channel_first,
                    double scale, int pad_x, int pad_y, float conf_thres,
                    float iou_thres, float color_margin, bool confirm_color) {
+  if (rows != kOutputChannelsLegacy && rows != kOutputChannelsWithHeavy)
+    throw std::invalid_argument(
+        "decode_pose_output expects 20 (legacy) or 21 (heavy) output channels");
+  const bool has_heavy = rows == kOutputChannelsWithHeavy;
+  const int keypoint_base = rows - 12; // 20 -> 8, 21 -> 9
   auto at = [&](int channel, int index) {
     return channel_first ? data[channel * count + index]
                          : data[index * rows + channel];
   };
   std::vector<Candidate> candidates;
   for (int i = 0; i < count; ++i) {
-    // 解耦头（实测确认，非联合四类）：ch4=红 ch5=蓝 为颜色分支，ch6=哨兵
-    // ch7=步兵 为兵种分支。 每帧一个颜色通道 + 一个兵种通道同时高；联合 argmax
-    // 会把红步兵误判成哨兵。
+    // 解耦头（实测确认，非联合四类）：ch4=红 ch5=蓝 为颜色分支；ch6=哨兵
+    // ch7=步兵（+ch8=重装，仅 21 通道契约）为兵种分支。每帧一个颜色通道 +
+    // 一个兵种通道同时高；联合 argmax 会把红步兵判成哨兵。
     const float red = at(4, i);
     const float blue = at(5, i);
     const float sentry = at(6, i);
     const float infantry = at(7, i);
+    const float heavy = has_heavy ? at(8, i) : 0.0F;
     // 先判有限性再比阈值（issue #7 P1.1）：NaN 显式拒绝。
     if (!std::isfinite(red) || !std::isfinite(blue) || !std::isfinite(sentry) ||
-        !std::isfinite(infantry))
+        !std::isfinite(infantry) || (has_heavy && !std::isfinite(heavy)))
       continue;
     const float color_score = std::max(red, blue);
-    const float kind_score = std::max(sentry, infantry);
+    const float kind_score = std::max(sentry, std::max(infantry, heavy));
     const float score = std::min(color_score, kind_score);
     if (score < conf_thres)
       continue;
@@ -184,10 +196,16 @@ decode_pose_output(const float *data, int rows, int count, bool channel_first,
     candidate.color = !confirm_color || std::abs(red - blue) < color_margin
                           ? ArmorColor::Unknown
                           : (red >= blue ? ArmorColor::Red : ArmorColor::Blue);
-    // 兵种分支当前只有 sentry(ch6)/infantry(ch7) 两个通道，所以这里必然落在
-    // 0 哨兵 / 1 步兵。重装/英雄（target_type=2）需要重训模型把兵种分支扩成
-    // 三通道后再改这里；契约见 observation.hpp 的 target_type 注释。
-    candidate.kind = sentry >= infantry ? 0 : 1;
+    // 兵种分支：20 通道契约 ch6 哨兵 / ch7 步兵；21 通道再含 ch8 重装。
+    // 逐通道 argmax（平局沿用哨兵 >= 步兵的既有口径）。
+    candidate.kind = 0;
+    float best_kind = sentry;
+    if (infantry > best_kind) {
+      best_kind = infantry;
+      candidate.kind = 1;
+    }
+    if (has_heavy && heavy > best_kind)
+      candidate.kind = 2;
     const float cx = static_cast<float>((at(0, i) - pad_x) / scale);
     const float cy = static_cast<float>((at(1, i) - pad_y) / scale);
     const float w = static_cast<float>(at(2, i) / scale);
@@ -203,9 +221,11 @@ decode_pose_output(const float *data, int rows, int count, bool channel_first,
     //     任一 vis < kMinKeypointVisibility 即丢候选（vis 非有限同样丢）。
     bool corners_usable = true;
     for (int k = 0; k < 4; ++k) {
-      const float x = static_cast<float>((at(8 + 3 * k, i) - pad_x) / scale);
-      const float y = static_cast<float>((at(9 + 3 * k, i) - pad_y) / scale);
-      const float vis = at(10 + 3 * k, i);
+      const float x =
+          static_cast<float>((at(keypoint_base + 3 * k, i) - pad_x) / scale);
+      const float y = static_cast<float>(
+          (at(keypoint_base + 3 * k + 1, i) - pad_y) / scale);
+      const float vis = at(keypoint_base + 3 * k + 2, i);
       if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(vis) ||
           vis < kMinKeypointVisibility) {
         corners_usable = false;
@@ -222,9 +242,6 @@ decode_pose_output(const float *data, int rows, int count, bool channel_first,
     ArmorDetection armor;
     armor.corners.assign(candidate.corners.begin(), candidate.corners.end());
     armor.id = candidate.kind;
-    // 模型不输出板规格，检测侧恒为 Small；ArmorType::Big 目前无来源（见
-    // observation.hpp），保留枚举只为将来扩展，不改这里的赋值口径。
-    armor.type = ArmorType::Small;
     armor.confidence = candidate.score;
     armor.color = candidate.color;
     armors.push_back(armor);
@@ -296,21 +313,24 @@ public:
     const auto dims = info_out.GetShape();
     if (dims.size() != 3)
       throw std::runtime_error("single detector expects a 3-D output");
-    // 布局按 20 通道显式判定：channel-first = [1, 20, N]，channel-last =
-    // [1, N, 20]。两个维度都不是 20 就报错，不用 <= 32 猜、也不静默通过。
+    // 布局按 20/21 通道显式判定：channel-first = [1, rows, N]，channel-last =
+    // [1, N, rows]。两个维度都不是 20/21 就报错，不用 <= 32 猜、也不静默通过。
     const detail::OutputLayout layout = detail::detect_output_layout(dims);
     if (!layout.ok)
       throw std::runtime_error(
-          "single detector model contract: expected 20 output channels "
-          "(4 box + 4 class + 12 keypoint) in dims[1] or dims[2], got " +
+          "single detector model contract: expected 20 or 21 output channels "
+          "(20 = 4 box + 4 class + 12 keypoint; 21 = 4 box + 5 class + 12 "
+          "keypoint) "
+          "in dims[1] or dims[2], got " +
           describe_shape(dims));
     if (layout.ambiguous && !warned_ambiguous_layout_) {
-      // N == 20 时两种布局在形状上不可区分：按训练契约取 channel-first，
+      // N == 20/21 时两种布局在形状上不可区分：按训练契约取 channel-first，
       // 但要说清楚，别让换了权重的人以为已经核对过。
       warned_ambiguous_layout_ = true;
       std::cerr << "[single_detector][WARN] 输出形状 " << describe_shape(dims)
-                << " 的 dims[1] 与 dims[2] 都是 20，布局有歧义；按训练契约取"
-                   " channel-first（[1, 20, N]）解码\n";
+                << " 的 dims[1] 与 dims[2] "
+                   "都是合法通道数（20/21），布局有歧义；按训练契约取"
+                   " channel-first（[1, rows, N]）解码\n";
     }
     const bool channel_first = layout.channel_first;
     const int rows = layout.rows;

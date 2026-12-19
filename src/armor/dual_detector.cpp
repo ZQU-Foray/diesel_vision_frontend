@@ -358,9 +358,7 @@ DualDetector::Frame DualDetector::detect(const cv::Mat &bgr_image) {
     ArmorDetection armor{};
     armor.corners.assign(pose.points.begin(), pose.points.end());
     armor.color = pose_class_to_armor_color(pose.cls);
-    armor.id = patterns[match.index]
-                   .cls; // 图案模型：0 哨兵、1 步兵；重装=2 暂无模型输出
-    armor.type = ArmorType::Small;
+    armor.id = patterns[match.index].cls; // 图案模型类别：0 哨兵、1 步兵
     armor.confidence = std::min(pose.score, patterns[match.index].score);
     frame.armors.push_back(std::move(armor));
   }

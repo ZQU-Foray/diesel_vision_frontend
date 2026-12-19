@@ -30,7 +30,6 @@ ArmorDetection make_detection(int id, const cv::Vec3d &translation,
 
   ArmorDetection detection{};
   detection.id = id;
-  detection.type = ArmorType::Small;
   detection.color = ArmorColor::Red;
   detection.confidence = 0.9;
   // 重投影点 检测目标角点 旋转矩阵 平移向量 相机内参 畸变系数 图片点

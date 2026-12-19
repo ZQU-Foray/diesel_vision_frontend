@@ -44,7 +44,7 @@ config 目录，若立刻把档案整体迁走，前端仓就无法独立构建�
 |---|---|---|
 | `standard3.conf` | 标准步兵 3 号（默认 `kDefaultVehicleName`） | 1440x1080 / Hikrobot MV-CS016-10UC，内联内参与手眼外参，实机标定 |
 | `infantry.conf` | 步兵 | 与 standard3 共用同一台相机与标定值，未单独重标 |
-| `heavy.conf` | 重装 | **占位档案**：沿用 standard3 的相机与内参；当前模型不识别重装（`target_type` 只输出哨兵/步兵），板尺寸 0.135x0.125 本身就是小装甲板口径（重装同小板），无需改；启用前只需重训加类 + 补标定 |
+| `heavy.conf` | 重装 | 沿用 standard3 的相机与内参；装甲板统一小装甲板 0.135x0.125 |
 | `hero.conf` | **非兵种**（16:10 测试档案） | 文件名历史遗留，**本队没有「英雄」兵种**。唯一用途：提供 1920x1200 非 4:3 参数，供 `test_detection_geometry` 验证上下居中 padding；其余字段全为占位 |
 | `sentry.conf` | 哨兵 | **占位档案**：无实机相机，分辨率/内参全是占位、`intrinsics_status = uncalibrated`（模型能识别哨兵，但本档案没有真实内参，见下节 PnP 说明） |
 | `template.conf` | —— | 新兵种拷贝模板，不参与运行 |
@@ -54,11 +54,8 @@ config 目录，若立刻把档案整体迁走，前端仓就无法独立构建�
 
 ## 兵种范围（本期）
 
-模型兵种分支只有 **哨兵 / 步兵** 两个通道，`target_type` 的实际取值是 `0` 哨兵、
-`1` 步兵；`2` 重装是**协议预留值**，当前模型未训练该类、不会产生（见
-`include/diesel_vision_frontend/common/observation.hpp`）。因此 `heavy.conf` /
-`hero.conf` 只是"按名引用时给保守默认值"的占位档案，不代表这两个兵种已被识别；
-它们与 `sentry.conf` 的 `intrinsics_status = uncalibrated` 都保持原样。
+兵种为 **哨兵 / 步兵 / 重装** 三类，`target_type` 取值为 `0` 哨兵 / `1` 步兵 /
+`2` 重装，`-1` 未知。三类统一使用小装甲板 0.135x0.125m。
 
 ## PnP 与占位档案
 
