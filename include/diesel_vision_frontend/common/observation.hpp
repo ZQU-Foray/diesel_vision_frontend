@@ -45,7 +45,7 @@ struct Observation {
                      ///< -1，由跟踪按几何推断
   /// 目标兵种类型，与局部板号 `armor_id` **语义分离**（板号是几何/跟踪口径，
   /// 兵种是类别口径，两者不可互换）：`0` 哨兵 / `1` 步兵 / `2` 重装 / `-1`
-  /// 未知。
+  /// 未知。当前 20 通道权重只输出 0/1；21 通道权重（含重装通道）可输出 2。
   int target_type = -1;
   std::optional<ArmorColor> armor_color; ///< 检测得到的灯色；非装甲板无值
   double reprojection_error = 0.0;       ///< 像素；无 PnP 时为 0

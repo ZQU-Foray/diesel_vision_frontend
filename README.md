@@ -71,14 +71,15 @@ src/
 
 ### 单模型输出契约（解耦头，非联合四类）
 
-模型输出 `[1, 20, N]`，每列 = 4 个框参数 + 4 个类别分 + 4×3 关键点：
+模型输出 `[1, 21, N]`，每列 = 4 个框参数 + 5 个类别分 + 4×3 关键点：
 
 | 通道 | 含义 |
 |---|---|
 | ch4 / ch5 | **颜色分支**：红 / 蓝 |
-| ch6 / ch7 | **兵种分支**：哨兵 / 步兵（本期模型只有这两类） |
+| ch6 / ch7 / ch8 | **兵种分支**：哨兵 / 步兵 / 重装 |
 
-- 颜色与兵种**各自 argmax**，不是四个通道联合 argmax（联合 argmax 会把红步兵判成哨兵）；
+- 颜色与兵种**各自 argmax**，不是各通道联合 argmax（联合 argmax 会把红步兵判成哨兵）；兵种逐通道 argmax（sentry / infantry / heavy → `0/1/2`）；
+- **兼容旧权重**：`[1, 20, N]`（4 框 + 4 类别分 + 12 关键点，兵种只有 ch6 哨兵 / ch7 步兵）仍按原布局解码，只输出 `target_type` 0/1；21 通道权重支持重装 `2`；
 - 候选置信度 = `min(颜色分, 兵种分)`，默认候选阈值 **0.30**（`SingleDetectorOptions::conf_thres`）；
 - 颜色默认输出 **`Unknown`**：当前权重高点颜色仍会错，只有显式打开
   `confirm_color=true`（需先独立验收颜色）才输出红/蓝；
@@ -92,9 +93,9 @@ src/
   `model.input_w` / `model.input_h`（优先级高于 `armor.pose_side`）。帧按**等比**
   缩放后居中 letterbox，空白补 **114**，再转 RGB 并归一化到 `[0, 1]`。
 - **输出布局判定**（见 `detail::detect_output_layout`）：
-  `dims[1] == 20` → channel-first `[1, 20, N]`；`dims[2] == 20` →
-  channel-last `[1, N, 20]`；两个维度都不是 20 → 直接抛 `runtime_error` 并打印
-  实际形状（**不再**用 `dims[1] <= 32` 猜方向）；两者同时为 20（即 N == 20）→
+  `dims[1] == 20/21` → channel-first `[1, rows, N]`；`dims[2] == 20/21` →
+  channel-last `[1, N, rows]`；两个维度都不是 20/21 → 直接抛 `runtime_error` 并打印
+  实际形状（**不再**用 `dims[1] <= 32` 猜方向）；两者同时为 20/21（即 N == rows）→
   按训练契约取 channel-first，并打一次 WARN 说明布局有歧义。
 - **相对模型路径**：`armor.pose_model` 给相对路径时按**当前工作目录（CWD）**
   解析——默认前缀 `models/`，可用环境变量 `DIESEL_MODEL_DIR` 覆盖；**不是**相对
