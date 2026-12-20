@@ -93,8 +93,8 @@ TEST(DetectionGeometry, LegacyGeometryIsIdenticalAtStandard3Size) {
   EXPECT_EQ(legacy.pad_y, 0);
 }
 
-// ③ 非 4:3 相机才会出现 padding：hero 上下居中、sentry 左右居中
-TEST(DetectionGeometry, HeroAndSentryPadIsCentered) {
+// ③ hero 为非 4:3 测试档案，上下居中 padding；sentry 使用 CS016 的 1440x1080 标定，无 padding。
+TEST(DetectionGeometry, HeroPadIsCenteredAndSentryUsesStandardLetterbox) {
   ScopedVehicleDir guard(DIESEL_TEST_VEHICLE_DIR);
   const auto hero = load_vehicle_profile("hero");
   const auto sentry = load_vehicle_profile("sentry");
@@ -107,10 +107,10 @@ TEST(DetectionGeometry, HeroAndSentryPadIsCentered) {
   EXPECT_EQ(hero_plan.content_h, 400);
   EXPECT_EQ(hero_plan.pad_x, 0);
   EXPECT_EQ(hero_plan.pad_y, 40);
-  EXPECT_DOUBLE_EQ(sentry_plan.scale, 0.46875);
-  EXPECT_EQ(sentry_plan.content_w, 600);
+  EXPECT_DOUBLE_EQ(sentry_plan.scale, 4.0 / 9.0);
+  EXPECT_EQ(sentry_plan.content_w, 640);
   EXPECT_EQ(sentry_plan.content_h, 480);
-  EXPECT_EQ(sentry_plan.pad_x, 20);
+  EXPECT_EQ(sentry_plan.pad_x, 0);
   EXPECT_EQ(sentry_plan.pad_y, 0);
   // 与档案自己算的派生值一致（换兵种只改 conf）
   EXPECT_DOUBLE_EQ(hero_plan.scale, hero.letterbox_scale);

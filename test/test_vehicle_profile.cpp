@@ -108,12 +108,12 @@ TEST(VehicleProfile, ThreeVehicleProfilesLoadWithDerivedParams) {
   const auto sentry = load_vehicle_profile("sentry");
   std::cout << sentry.describe() << "----- end -----\n";
   EXPECT_EQ(sentry.name, "sentry");
-  EXPECT_FALSE(sentry.has_intrinsics());
-  EXPECT_NEAR(sentry.letterbox_scale, 0.46875, 1e-9);
-  EXPECT_EQ(sentry.letterbox_width, 600);
+  EXPECT_TRUE(sentry.has_intrinsics());
+  EXPECT_NEAR(sentry.letterbox_scale, 4.0 / 9.0, 1e-9);
+  EXPECT_EQ(sentry.letterbox_width, 640);
   EXPECT_EQ(sentry.letterbox_height, 480);
-  EXPECT_EQ(sentry.letterbox_pad_x, 20);
-  EXPECT_FALSE(sentry.plate_px(2.0).has_value());
+  EXPECT_EQ(sentry.letterbox_pad_x, 0);
+  EXPECT_TRUE(sentry.plate_px(2.0).has_value());
 
   // 默认名 = standard3：不传名字与传 standard3 完全等价
   const auto default_profile = load_vehicle_profile();

@@ -46,7 +46,7 @@ config 目录，若立刻把档案整体迁走，前端仓就无法独立构建�
 | `infantry.conf` | 步兵 | 与 standard3 共用同一台相机与标定值，未单独重标 |
 | `heavy.conf` | 重装 | 沿用 standard3 的相机与内参；装甲板统一小装甲板 0.135x0.125 |
 | `hero.conf` | **非兵种**（16:10 测试档案） | 文件名历史遗留，**本队没有「英雄」兵种**。唯一用途：提供 1920x1200 非 4:3 参数，供 `test_detection_geometry` 验证上下居中 padding；其余字段全为占位 |
-| `sentry.conf` | 哨兵 | **占位档案**：无实机相机，分辨率/内参全是占位、`intrinsics_status = uncalibrated`（模型能识别哨兵，但本档案没有真实内参，见下节 PnP 说明） |
+| `sentry.conf` | 哨兵 | 沿用 standard3 的 MV-CS016-10UC 相机与内参（`calibrated`）；云台外参待哨兵单独标定 |
 | `template.conf` | —— | 新兵种拷贝模板，不参与运行 |
 
 新增/修改兵种档案的字段语义见 `include/diesel_vision_frontend/common/vehicle_profile.hpp`；
@@ -62,6 +62,4 @@ config 目录，若立刻把档案整体迁走，前端仓就无法独立构建�
 `ArmorDetector` 装配时只看档案声明的内参状态：`intrinsics_status = calibrated`
 才带 `camera_matrix`/`distortion` 建 `Solver`；`uncalibrated` 时置
 `pnp_disabled = true`，**不臆造内参**，只输出像素四角（`pose_valid` /
-`normal_valid` 恒为 false）。因此 `sentry.conf`（哨兵能识别，但本档案没有真实
-内参）与 `hero.conf`（16:10 测试档案，非兵种）在使用时 PnP 被显式禁用；能出
-位姿的只有 `standard3` / `infantry` / `heavy` 三个 calibrated 档案。
+`normal_valid` 恒为 false）。因此 `hero.conf`（16:10 测试档案，非兵种）在使用时 PnP 被显式禁用；`standard3` / `infantry` / `heavy` / `sentry` 均有 calibrated 内参，可出位姿（sentry 的外参仍待单独标定）。
