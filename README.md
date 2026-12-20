@@ -207,6 +207,10 @@ colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DDIESEL_
 # 3b. 构建（步兵/重装：不构建 ROS 薄壳，核心库仍可运行）
 colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DDIESEL_VISION_BUILD_ROS_SHELL=OFF
 
+# 3c. Jetson 非哨兵：TensorRT 推理后端（不构建 ROS 薄壳）
+colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DDIESEL_VISION_BUILD_ROS_SHELL=OFF -DDIESEL_VISION_BUILD_TENSORRT=ON
+# --pose-model/--pattern-model 传入 .engine 时选择 TensorRT；.onnx 仍走 ONNX Runtime
+
 # 4. 运行
 # （待装配根就绪后补充）
 ```

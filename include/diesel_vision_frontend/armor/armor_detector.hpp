@@ -100,11 +100,14 @@ struct ArmorDetectorOptions {
   std::string describe_consumption() const;
 };
 
-/// 装甲板检测器：双模型检测 + PnP，首个 TargetClass::Armor 实现。
+class TrtSingleDetector;
+
+/// 装甲板检测器：检测 + PnP，首个 TargetClass::Armor 实现。
 class ArmorDetector final : public Detector {
 public:
   explicit ArmorDetector(ArmorDetectorOptions options);
   explicit ArmorDetector(const DetectorConfig &config);
+  ~ArmorDetector() override;
 
   TargetClass target_class() const override { return TargetClass::Armor; }
   std::vector<Observation> detect(const cv::Mat &bgr_image,
@@ -128,6 +131,7 @@ private:
 
   ArmorDetectorOptions options_;
   std::unique_ptr<SingleDetector> single_;
+  std::unique_ptr<TrtSingleDetector> trt_;
   std::optional<Solver> solver_;
   std::optional<Solver> frame_solver_; ///< 按实际帧尺寸缩放后的缓存
   int frame_solver_cols_ = -1;

@@ -3,6 +3,8 @@ project(diesel_vision_frontend)
 
 option(DIESEL_VISION_BUILD_ROS_SHELL
     "Build optional ROS 2 thin shell (sentry); set OFF for infantry/heavy" ON)
+option(DIESEL_VISION_BUILD_TENSORRT
+    "Build optional TensorRT detector backend (Jetson; requires TensorRT + CUDA)" OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 
@@ -36,6 +38,7 @@ add_library(${PROJECT_NAME} SHARED
     src/armor/dual_detector.cpp
     # 当前唯一公开入口链路
     src/armor/single_detector.cpp
+    src/armor/trt_single_detector.cpp
     src/armor/sp_lightbar_geometry.cpp
     src/armor/vehicle_plate_model.cpp
     src/common/detector_registry.cpp
@@ -62,6 +65,28 @@ get_filename_component(ONNXRUNTIME_LIBRARY_DIR "${ONNXRUNTIME_LIB}" DIRECTORY)
 set_target_properties(${PROJECT_NAME} PROPERTIES
     INSTALL_RPATH "${ONNXRUNTIME_LIBRARY_DIR}"
 )
+
+if(DIESEL_VISION_BUILD_TENSORRT)
+    find_path(TENSORRT_INCLUDE_DIR NvInfer.h
+        HINTS /usr/include/aarch64-linux-gnu /usr/include /usr/local/cuda/include)
+    find_path(CUDA_INCLUDE_DIR cuda_runtime_api.h
+        HINTS /usr/local/cuda/include /usr/local/cuda-12.6/targets/aarch64-linux/include
+              /usr/include/aarch64-linux-gnu /usr/include)
+    find_library(TENSORRT_LIBRARY nvinfer
+        HINTS /usr/lib/aarch64-linux-gnu /usr/lib /usr/local/cuda/lib64)
+    find_library(CUDART_LIBRARY cudart
+        HINTS /usr/local/cuda/lib64 /usr/lib/aarch64-linux-gnu /usr/lib)
+    if(NOT TENSORRT_INCLUDE_DIR OR NOT CUDA_INCLUDE_DIR OR NOT TENSORRT_LIBRARY OR NOT CUDART_LIBRARY)
+        message(FATAL_ERROR "TensorRT/CUDA not found; set paths or disable DIESEL_VISION_BUILD_TENSORRT")
+    endif()
+    get_filename_component(TENSORRT_LIBRARY_DIR "${TENSORRT_LIBRARY}" DIRECTORY)
+    get_filename_component(CUDART_LIBRARY_DIR "${CUDART_LIBRARY}" DIRECTORY)
+    target_include_directories(${PROJECT_NAME} PRIVATE ${TENSORRT_INCLUDE_DIR} ${CUDA_INCLUDE_DIR})
+    target_link_libraries(${PROJECT_NAME} PRIVATE ${TENSORRT_LIBRARY} ${CUDART_LIBRARY})
+    target_compile_definitions(${PROJECT_NAME} PRIVATE DIESEL_VISION_HAVE_TENSORRT=1)
+    set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY INSTALL_RPATH
+        "${TENSORRT_LIBRARY_DIR};${CUDART_LIBRARY_DIR}")
+endif()
 
 target_include_directories(${PROJECT_NAME} PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

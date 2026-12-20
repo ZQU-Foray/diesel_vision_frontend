@@ -1,5 +1,7 @@
 #include "diesel_vision_frontend/armor/armor_detector.hpp"
 
+#include "diesel_vision_frontend/armor/trt_single_detector.hpp"
+
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -280,14 +282,31 @@ ArmorDetectorOptions::from_config(const DetectorConfig &config,
   return options;
 }
 
+namespace {
+bool is_tensorrt_engine_path(const std::string &path) {
+  return std::filesystem::path(path).extension() == ".engine";
+}
+} // namespace
+
 ArmorDetector::ArmorDetector(ArmorDetectorOptions options)
-    // options_ 先于 single_ 初始化：prepare_options 里的成对校验因此发生在建
-    // ORT 会话之前，配置错误不依赖模型文件就能被测到。
-    : options_(prepare_options(std::move(options))),
-      single_(std::make_unique<SingleDetector>(SingleDetectorOptions{
-          options_.pose_model, options_.resolved_pose_geometry().input_w,
-          options_.resolved_pose_geometry().input_h,
-          options_.intra_op_threads})) {
+    : options_(prepare_options(std::move(options))) {
+  if (is_tensorrt_engine_path(options_.pose_model)) {
+#ifdef DIESEL_VISION_HAVE_TENSORRT
+    TrtSingleDetectorOptions trt_options;
+    trt_options.engine = options_.pose_model;
+    trt_options.input_w = options_.resolved_pose_geometry().input_w;
+    trt_options.input_h = options_.resolved_pose_geometry().input_h;
+    trt_ = std::make_unique<TrtSingleDetector>(trt_options);
+#else
+    throw std::invalid_argument(
+        "TensorRT engine requested but this build has no TensorRT backend "
+        "(configure with -DDIESEL_VISION_BUILD_TENSORRT=ON on Jetson)");
+#endif
+  } else {
+    single_ = std::make_unique<SingleDetector>(SingleDetectorOptions{
+        options_.pose_model, options_.resolved_pose_geometry().input_w,
+        options_.resolved_pose_geometry().input_h, options_.intra_op_threads});
+  }
   if (options_.pnp_disabled) {
     // 档案 uncalibrated：明确禁用 PnP，绝不拿占位内参凑位姿。
     options_.camera_matrix.reset();
@@ -302,6 +321,8 @@ ArmorDetector::ArmorDetector(ArmorDetectorOptions options)
 
 ArmorDetector::ArmorDetector(const DetectorConfig &config)
     : ArmorDetector(ArmorDetectorOptions::from_config(config)) {}
+
+ArmorDetector::~ArmorDetector() = default;
 
 const Solver *ArmorDetector::solver_for_frame(int cols, int rows) {
   if (options_.pnp_disabled || !options_.camera_matrix.has_value() ||
@@ -371,7 +392,7 @@ const Solver *ArmorDetector::solver_for_frame(int cols, int rows) {
 
 std::vector<Observation> ArmorDetector::detect(const cv::Mat &bgr_image,
                                                std::uint64_t stamp_ns) {
-  last_frame_ = single_->detect(bgr_image);
+  last_frame_ = trt_ ? trt_->detect(bgr_image) : single_->detect(bgr_image);
   // 内参按本帧实际尺寸取：降采样帧必须用缩放后的 K，否则距离整体算错。
   const Solver *solver = solver_for_frame(bgr_image.cols, bgr_image.rows);
   std::vector<Observation> observations;
