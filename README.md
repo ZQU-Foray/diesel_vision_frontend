@@ -201,8 +201,11 @@ cd diesel_vision_frontend
 # 2. 依赖安装
 rosdep install -y -r --from-paths . --ignore-src --rosdistro humble
 
-# 3. 构建
-colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
+# 3. 构建（哨兵：构建可选 ROS 薄壳，发布 VisionObservationArray）
+colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DDIESEL_VISION_BUILD_ROS_SHELL=ON
+
+# 3b. 构建（步兵/重装：不构建 ROS 薄壳，核心库仍可运行）
+colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DDIESEL_VISION_BUILD_ROS_SHELL=OFF
 
 # 4. 运行
 # （待装配根就绪后补充）

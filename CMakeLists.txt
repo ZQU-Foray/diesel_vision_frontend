@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.8)
 project(diesel_vision_frontend)
 
+option(DIESEL_VISION_BUILD_ROS_SHELL
+    "Build optional ROS 2 thin shell (sentry); set OFF for infantry/heavy" ON)
+
 set(CMAKE_CXX_STANDARD 17)
 
 find_package(ament_cmake REQUIRED)
@@ -227,8 +230,8 @@ find_package(rclcpp_components QUIET)
 find_package(std_msgs QUIET)
 find_package(geometry_msgs QUIET)
 find_package(diesel_ros_interfaces_onboard QUIET)
-if(rclcpp_FOUND AND rclcpp_components_FOUND AND std_msgs_FOUND AND geometry_msgs_FOUND
-   AND diesel_ros_interfaces_onboard_FOUND)
+if(DIESEL_VISION_BUILD_ROS_SHELL AND rclcpp_FOUND AND rclcpp_components_FOUND
+   AND std_msgs_FOUND AND geometry_msgs_FOUND AND diesel_ros_interfaces_onboard_FOUND)
   find_path(MVS_INCLUDE_DIR MvCameraControl.h HINTS /opt/MVS/include $ENV{MVS_HOME}/include)
   find_library(MVS_LIBRARY MvCameraControl HINTS /opt/MVS/lib/64 $ENV{MVS_HOME}/lib/64)
   if(MVS_INCLUDE_DIR AND MVS_LIBRARY)
