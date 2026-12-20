@@ -13,6 +13,11 @@
   <test_depend>ament_cmake_gtest</test_depend>
  
   <depend>libopencv-dev</depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_components</depend>
+  <depend>std_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>diesel_ros_interfaces_onboard</depend>
 
   <export>
     <build_type>ament_cmake</build_type>

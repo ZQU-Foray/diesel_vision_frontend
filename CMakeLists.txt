@@ -221,4 +221,31 @@ if(BUILD_TESTING)
 
 endif()
 
+# ROS 薄壳（可选）：核心库保持去 ROS；仅当 ROS 2 与 onboard 消息包可用时构建。
+find_package(rclcpp QUIET)
+find_package(rclcpp_components QUIET)
+find_package(std_msgs QUIET)
+find_package(geometry_msgs QUIET)
+find_package(diesel_ros_interfaces_onboard QUIET)
+if(rclcpp_FOUND AND rclcpp_components_FOUND AND std_msgs_FOUND AND geometry_msgs_FOUND
+   AND diesel_ros_interfaces_onboard_FOUND)
+  find_path(MVS_INCLUDE_DIR MvCameraControl.h HINTS /opt/MVS/include $ENV{MVS_HOME}/include)
+  find_library(MVS_LIBRARY MvCameraControl HINTS /opt/MVS/lib/64 $ENV{MVS_HOME}/lib/64)
+  if(MVS_INCLUDE_DIR AND MVS_LIBRARY)
+    add_library(vision_frontend_component SHARED ros/frontend_node.cpp)
+    target_include_directories(vision_frontend_component PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools ${MVS_INCLUDE_DIR})
+    target_link_libraries(vision_frontend_component ${PROJECT_NAME} ${MVS_LIBRARY})
+    ament_target_dependencies(vision_frontend_component
+        rclcpp rclcpp_components std_msgs geometry_msgs diesel_ros_interfaces_onboard)
+    rclcpp_components_register_node(vision_frontend_component
+        PLUGIN "diesel_vision_frontend_ros::VisionFrontendNode"
+        EXECUTABLE vision_frontend_node)
+    install(TARGETS vision_frontend_component
+        ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
+    message(STATUS "vision_frontend ROS 薄壳已启用")
+  else()
+    message(STATUS "MVS SDK 未找到：跳过 vision_frontend ROS 薄壳")
+  endif()
+endif()
 ament_package()
