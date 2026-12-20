@@ -93,7 +93,8 @@ TEST(DetectionGeometry, LegacyGeometryIsIdenticalAtStandard3Size) {
   EXPECT_EQ(legacy.pad_y, 0);
 }
 
-// ③ hero 为非 4:3 测试档案，上下居中 padding；sentry 使用 CS016 的 1440x1080 标定，无 padding。
+// ③ hero 为非 4:3 测试档案，上下居中 padding；sentry 使用 CS016 的 1440x1080
+// 标定，无 padding。
 TEST(DetectionGeometry, HeroPadIsCenteredAndSentryUsesStandardLetterbox) {
   ScopedVehicleDir guard(DIESEL_TEST_VEHICLE_DIR);
   const auto hero = load_vehicle_profile("hero");
