@@ -4,6 +4,7 @@
 //   1. 档案派生的 letterbox（scale/内容尺寸/pad）与 VehicleProfile 逐位一致；
 //   2. 不带档案时的几何与 Q-14 之前完全相同（默认行为不变）；
 //   3. uncalibrated 档案禁用 PnP，且不留下任何占位内参。
+#include "diesel_vision_frontend/armor/armor_detection.hpp"
 #include "diesel_vision_frontend/armor/armor_detector.hpp"
 #include "diesel_vision_frontend/common/detection_geometry.hpp"
 #include "diesel_vision_frontend/common/detector_registry.hpp"
@@ -239,6 +240,18 @@ TEST(ArmorDetectorOptions, ConflictingIntrinsicsSourcesAreRejected) {
   config.params["calibration"] = "/tmp/q14_other_calibration.yaml";
   EXPECT_THROW(ArmorDetectorOptions::from_config(config, standard3),
                std::invalid_argument);
+}
+
+TEST(ArmorDetection, KeypointsAreSortedToTlTrBrBl) {
+  const std::array<cv::Point2f, 4> raw{
+      cv::Point2f(640.1F, 964.7F), cv::Point2f(627.8F, 808.9F),
+      cv::Point2f(2.8F, 819.0F), cv::Point2f(7.0F, 946.7F)};
+  const auto sorted = diesel_vision_frontend::sort_keypoints_tl_tr_br_bl(raw);
+  EXPECT_FLOAT_EQ(sorted[0].x, 2.8F);
+  EXPECT_FLOAT_EQ(sorted[0].y, 819.0F);
+  EXPECT_FLOAT_EQ(sorted[1].x, 627.8F);
+  EXPECT_FLOAT_EQ(sorted[2].x, 640.1F);
+  EXPECT_FLOAT_EQ(sorted[3].x, 7.0F);
 }
 
 } // namespace
