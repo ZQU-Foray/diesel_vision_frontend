@@ -214,6 +214,22 @@ colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
 # （待装配根就绪后补充）
 ```
 
+## 可选哨兵 ROS 薄壳参数
+
+`vision_frontend_node` 使用以下 ROS 参数，核心库不依赖 ROS：
+
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `vehicle` | `sentry` | 兵种档案名 |
+| `model` | 必填 | 单模型 ONNX 路径 |
+| `image_dir` / `video` | 空 | 图片目录或视频回放；都为空时用相机 |
+| `rate_hz` | `50.0` | 定时器频率，必须为正 |
+| `pnp_width_m` | `0.135` | PnP 灯带端点物点宽度（小装甲） |
+| `pnp_height_m` | `0.056` | PnP 灯带端点物点高度（灯带长度） |
+
+手眼与兵种档案由 `vehicle` 对应的 `config/vehicles/<name>.conf` 提供；`pnp_width_m/pnp_height_m`
+只覆盖 PnP 物点尺寸，不改变档案里的整板外轮廓尺寸。
+
 ## 依赖
 
 | 类型 | 依赖 |
