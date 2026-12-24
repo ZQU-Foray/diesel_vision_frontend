@@ -1,5 +1,15 @@
 # 目录结构说明
 
+## 2026-12-24 双 package 结构
+
+本仓采用两个 ROS 2 package，避免哨兵 ROS 依赖进入核心库：
+
+- `diesel_vision_frontend/`：L3 核心算法（检测、PnP、配置、工具、测试）
+- `diesel_vision_frontend_ros/`：哨兵可选 ROS 薄壳（`vision_frontend_node`）
+
+步兵/重装只构建 `diesel_vision_frontend`；哨兵构建两个包。下方旧目录树保留历史记录，
+当前构建入口以根 `README.md` 为准。
+
 ## 2026-12-12 棋盘格命令行
 
 参数组合由 GTest 检查，缺值时的退出码与诊断由进程测试检查。

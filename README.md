@@ -182,7 +182,7 @@ colcon build --packages-select diesel_vision_frontend --cmake-args -DCMAKE_BUILD
   --pose-model /path/to/pose.onnx --pattern-model /path/to/pattern.onnx --threads 8
 ```
 
-要看 PnP，再传入与**当前图像分辨率一致**的标定文件，以及**本次目标外轮廓实测**宽高（毫米）：
+要看 PnP，再传入与**当前图像分辨率一致**的标定文件，以及**当前模型四点对应的 PnP 物点尺寸**（毫米）。当前灯带端点模型用灯带间距 × 灯带长度 `135 × 56`；历史外轮廓模型用 `135 × 125`：
 
 ```bash
 ./install/diesel_vision_frontend/lib/diesel_vision_frontend/diesel_vision_frontend_camera_debug \
@@ -198,15 +198,41 @@ colcon build --packages-select diesel_vision_frontend --cmake-args -DCMAKE_BUILD
 git clone git@github.com:ZQU-Foray/diesel_vision_frontend.git
 cd diesel_vision_frontend
 
-# 2. 依赖安装
-rosdep install -y -r --from-paths . --ignore-src --rosdistro humble
+# 2. 哨兵环境依赖安装（核心包 + ROS 薄壳包）
+rosdep install -y -r --from-paths diesel_vision_frontend diesel_vision_frontend_ros \
+  --ignore-src --rosdistro humble
+# 步兵/重装环境只安装核心包依赖，不拉取 onboard/ROS 薄壳依赖
+# rosdep install -y -r --from-paths diesel_vision_frontend --ignore-src --rosdistro humble
 
-# 3. 构建
-colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
+# 3. 构建核心库 + 哨兵 ROS 薄壳（哨兵环境）
+# 薄壳在独立 package diesel_vision_frontend_ros，依赖 rclcpp/rclcpp_components/
+# std_msgs/geometry_msgs/diesel_ros_interfaces_onboard；先构建 onboard 包。
+colcon build --symlink-install --packages-select diesel_vision_frontend diesel_vision_frontend_ros \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release
+
+# 3b. 构建（步兵/重装：只构建核心 package，不使用 ROS 运行时）
+colcon build --symlink-install --packages-select diesel_vision_frontend \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release
 
 # 4. 运行
 # （待装配根就绪后补充）
 ```
+
+## 可选哨兵 ROS 薄壳参数
+
+`vision_frontend_node` 使用以下 ROS 参数，核心库不依赖 ROS：
+
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `vehicle` | `sentry` | 兵种档案名 |
+| `model` | 必填 | 单模型 ONNX 路径 |
+| `image_dir` / `video` | 空 | 图片目录或视频回放；都为空时用相机 |
+| `rate_hz` | `50.0` | 定时器频率，必须为正 |
+| `pnp_width_m` | `0.135` | PnP 灯带端点物点宽度（小装甲） |
+| `pnp_height_m` | `0.056` | PnP 灯带端点物点高度（灯带长度） |
+
+手眼与兵种档案由 `vehicle` 对应的 `config/vehicles/<name>.conf` 提供；`pnp_width_m/pnp_height_m`
+只覆盖 PnP 物点尺寸，不改变档案里的整板外轮廓尺寸。
 
 ## 依赖
 

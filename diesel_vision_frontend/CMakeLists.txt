@@ -214,6 +214,9 @@ if(BUILD_TESTING)
     ament_add_gtest(test_armor_detector test/test_armor_detector.cpp)
     target_link_libraries(test_armor_detector ${PROJECT_NAME})
 
+    ament_add_gtest(test_observation_wire_mapping test/test_observation_wire_mapping.cpp)
+    target_link_libraries(test_observation_wire_mapping ${PROJECT_NAME})
+
     # 工具纯逻辑（参数解析/dry-run 判定/分步规划/绝对限位）：只依赖标准库，
     # 不需要 MVS/RoboLink，任何构建环境都能跑。
     ament_add_gtest(test_gimbal_verify_logic test/test_gimbal_verify_logic.cpp)

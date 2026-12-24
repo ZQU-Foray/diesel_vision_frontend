@@ -4,6 +4,7 @@
 //   1. 档案派生的 letterbox（scale/内容尺寸/pad）与 VehicleProfile 逐位一致；
 //   2. 不带档案时的几何与 Q-14 之前完全相同（默认行为不变）；
 //   3. uncalibrated 档案禁用 PnP，且不留下任何占位内参。
+#include "diesel_vision_frontend/armor/armor_detection.hpp"
 #include "diesel_vision_frontend/armor/armor_detector.hpp"
 #include "diesel_vision_frontend/common/detection_geometry.hpp"
 #include "diesel_vision_frontend/common/detector_registry.hpp"
@@ -11,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdlib>
 #include <string>
 
@@ -93,8 +95,9 @@ TEST(DetectionGeometry, LegacyGeometryIsIdenticalAtStandard3Size) {
   EXPECT_EQ(legacy.pad_y, 0);
 }
 
-// ③ 非 4:3 相机才会出现 padding：hero 上下居中、sentry 左右居中
-TEST(DetectionGeometry, HeroAndSentryPadIsCentered) {
+// ③ hero 为非 4:3 测试档案，上下居中 padding；sentry 使用 CS016 的 1440x1080
+// 标定，无 padding。
+TEST(DetectionGeometry, HeroPadIsCenteredAndSentryUsesStandardLetterbox) {
   ScopedVehicleDir guard(DIESEL_TEST_VEHICLE_DIR);
   const auto hero = load_vehicle_profile("hero");
   const auto sentry = load_vehicle_profile("sentry");
@@ -107,10 +110,10 @@ TEST(DetectionGeometry, HeroAndSentryPadIsCentered) {
   EXPECT_EQ(hero_plan.content_h, 400);
   EXPECT_EQ(hero_plan.pad_x, 0);
   EXPECT_EQ(hero_plan.pad_y, 40);
-  EXPECT_DOUBLE_EQ(sentry_plan.scale, 0.46875);
-  EXPECT_EQ(sentry_plan.content_w, 600);
+  EXPECT_DOUBLE_EQ(sentry_plan.scale, 4.0 / 9.0);
+  EXPECT_EQ(sentry_plan.content_w, 640);
   EXPECT_EQ(sentry_plan.content_h, 480);
-  EXPECT_EQ(sentry_plan.pad_x, 20);
+  EXPECT_EQ(sentry_plan.pad_x, 0);
   EXPECT_EQ(sentry_plan.pad_y, 0);
   // 与档案自己算的派生值一致（换兵种只改 conf）
   EXPECT_DOUBLE_EQ(hero_plan.scale, hero.letterbox_scale);
@@ -238,6 +241,66 @@ TEST(ArmorDetectorOptions, ConflictingIntrinsicsSourcesAreRejected) {
   config.params["calibration"] = "/tmp/q14_other_calibration.yaml";
   EXPECT_THROW(ArmorDetectorOptions::from_config(config, standard3),
                std::invalid_argument);
+}
+
+TEST(ArmorDetectorOptions, LightbarPnpOverrideUsesKeypointGeometry) {
+  ScopedVehicleDir guard(DIESEL_TEST_VEHICLE_DIR);
+  const VehicleProfile sentry = load_vehicle_profile("sentry");
+  DetectorConfig config = fixture_config();
+  config.params["pnp_width_m"] = "0.135";
+  config.params["pnp_height_m"] = "0.056";
+  const ArmorDetectorOptions options =
+      ArmorDetectorOptions::from_config(config, sentry);
+  EXPECT_FLOAT_EQ(options.armor_size.width, 0.135F);
+  EXPECT_FLOAT_EQ(options.armor_size.height, 0.056F);
+  EXPECT_NE(options.describe_consumption().find("armor=0.135x0.056m"),
+            std::string::npos)
+      << options.describe_consumption();
+}
+
+TEST(ArmorDetectorOptions, RejectsNonPositivePnpKeypointSize) {
+  ScopedVehicleDir guard(DIESEL_TEST_VEHICLE_DIR);
+  const VehicleProfile sentry = load_vehicle_profile("sentry");
+  DetectorConfig config = fixture_config();
+  config.params["pnp_width_m"] = "0.135";
+  config.params["pnp_height_m"] = "0";
+  EXPECT_THROW(ArmorDetectorOptions::from_config(config, sentry),
+               std::invalid_argument);
+}
+
+TEST(ArmorDetection, KeypointsAreSortedToTlTrBrBl) {
+  const std::array<cv::Point2f, 4> raw{
+      cv::Point2f(640.1F, 964.7F), cv::Point2f(627.8F, 808.9F),
+      cv::Point2f(2.8F, 819.0F), cv::Point2f(7.0F, 946.7F)};
+  const auto sorted = diesel_vision_frontend::sort_keypoints_tl_tr_br_bl(raw);
+  EXPECT_FLOAT_EQ(sorted[0].x, 2.8F);
+  EXPECT_FLOAT_EQ(sorted[0].y, 819.0F);
+  EXPECT_FLOAT_EQ(sorted[1].x, 627.8F);
+  EXPECT_FLOAT_EQ(sorted[2].x, 640.1F);
+  EXPECT_FLOAT_EQ(sorted[3].x, 7.0F);
+}
+
+TEST(ArmorDetection, KeypointsAreSortedWithinDocumentedRollLimit) {
+  constexpr double kPi = 3.14159265358979323846;
+  const double c = std::cos(15.0 * kPi / 180.0);
+  const double s = std::sin(15.0 * kPi / 180.0);
+  auto rotate = [c, s](double x, double y) {
+    return cv::Point2f(static_cast<float>(x * c - y * s),
+                       static_cast<float>(x * s + y * c));
+  };
+  const std::array<cv::Point2f, 4> raw{rotate(-67.5, -28.0),
+                                       rotate(67.5, -28.0), rotate(67.5, 28.0),
+                                       rotate(-67.5, 28.0)};
+  const auto sorted = diesel_vision_frontend::sort_keypoints_tl_tr_br_bl(raw);
+  const auto tl = rotate(-67.5, -28.0);
+  const auto tr = rotate(67.5, -28.0);
+  const auto br = rotate(67.5, 28.0);
+  const auto bl = rotate(-67.5, 28.0);
+  EXPECT_NEAR(sorted[0].x, tl.x, 1e-4F);
+  EXPECT_NEAR(sorted[0].y, tl.y, 1e-4F);
+  EXPECT_NEAR(sorted[1].x, tr.x, 1e-4F);
+  EXPECT_NEAR(sorted[2].x, br.x, 1e-4F);
+  EXPECT_NEAR(sorted[3].x, bl.x, 1e-4F);
 }
 
 } // namespace

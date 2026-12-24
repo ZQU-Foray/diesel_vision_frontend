@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>diesel_vision_frontend_ros</name>
+  <version>0.0.1</version>
+  <description>哨兵视觉前端 ROS 2 薄壳：相机/回放 → ArmorDetector → VisionObservationArray</description>
+
+  <maintainer email="295817059@qq.com">谢佳平</maintainer>
+  <license>TODO</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>rclcpp_components</depend>
+  <depend>std_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>diesel_ros_interfaces_onboard</depend>
+  <depend>diesel_vision_frontend</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
