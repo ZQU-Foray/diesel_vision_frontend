@@ -13,11 +13,9 @@
   <test_depend>ament_cmake_gtest</test_depend>
  
   <depend>libopencv-dev</depend>
-  <depend>rclcpp</depend>
-  <depend>rclcpp_components</depend>
-  <depend>std_msgs</depend>
-  <depend>geometry_msgs</depend>
-  <depend>diesel_ros_interfaces_onboard</depend>
+  <!-- 哨兵可选 ROS 薄壳的 rclcpp/rclcpp_components/std_msgs/geometry_msgs/
+       diesel_ros_interfaces_onboard 依赖不写入本核心包，避免步兵/重装环境
+       rosdep 拉取不存在的 onboard 包；哨兵环境需自行提供，见 README。 -->
 
   <export>
     <build_type>ament_cmake</build_type>

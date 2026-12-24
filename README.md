@@ -203,6 +203,8 @@ cd diesel_vision_frontend
 rosdep install -y -r --from-paths . --ignore-src --rosdistro humble
 
 # 3. 构建（哨兵：显式打开可选 ROS 薄壳，发布 VisionObservationArray）
+# 薄壳依赖不写入核心包 package.xml；哨兵环境需已具备 rclcpp/rclcpp_components/
+# std_msgs/geometry_msgs/diesel_ros_interfaces_onboard，并先构建 onboard 包。
 colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DDIESEL_VISION_BUILD_ROS_SHELL=ON
 
 # 3b. 构建（步兵/重装：默认 OFF，不构建 ROS 薄壳，核心库仍可运行）
