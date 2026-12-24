@@ -270,6 +270,12 @@ ArmorDetectorOptions::from_config(const DetectorConfig &config,
       config.double_param("pnp_width_m", profile.armor_width_m));
   options.armor_size.height = static_cast<float>(
       config.double_param("pnp_height_m", profile.armor_height_m));
+  if (!std::isfinite(options.armor_size.width) ||
+      !std::isfinite(options.armor_size.height) ||
+      options.armor_size.width <= 0.0F || options.armor_size.height <= 0.0F) {
+    throw std::invalid_argument("detector 'armor' PnP keypoint sizes "
+                                "(pnp_width_m/pnp_height_m) must be positive");
+  }
   if (profile.has_intrinsics()) {
     options.camera_matrix = profile.camera_matrix.clone();
     options.distortion = profile.distortion.clone();

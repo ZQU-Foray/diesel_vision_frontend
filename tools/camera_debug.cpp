@@ -147,7 +147,9 @@ Options parse_args(int argc, char **argv) {
       std::cout
           << "Usage: diesel_vision_frontend_camera_debug --pose-model FILE "
              "--pattern-model FILE [--vehicle NAME] "
-             "[--calibration FILE --armor-width-mm MM --armor-height-mm MM] "
+             "[--calibration FILE --armor-width-mm MM --armor-height-mm MM "
+             "(PnP keypoint size: current light-bar model 135x56, old outer "
+             "model 135x125)] "
              "[--vehicle-radius-mm MM [--plate-delta-mm MM] "
              "[--plate-height-delta-mm MM]] "
              "[--camera-index N] [--threads N] "
@@ -281,8 +283,9 @@ Options parse_args(int argc, char **argv) {
       (!pnp_ready &&
        (options.armor_width_mm != 0.0F || options.armor_height_mm != 0.0F))) {
     throw std::runtime_error(
-        "PnP needs calibration (档案内联或 --calibration) and both measured "
-        "outer armor dimensions");
+        "PnP needs calibration (档案内联或 --calibration) and positive PnP "
+        "keypoint dimensions (current light-bar model: 135x56 mm; old outer "
+        "armor model: 135x125 mm)");
   }
   // 四板叠加是 PnP 的下游：没有相机系板位姿就没有车心，半径必须为正。
   if (options.vehicle_radius_mm != 0.0F &&

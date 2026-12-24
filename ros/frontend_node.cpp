@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -72,20 +73,36 @@ class VisionFrontendNode : public rclcpp::Node {
 public:
   explicit VisionFrontendNode(const rclcpp::NodeOptions &options)
       : Node("vision_frontend", options) {
-    vehicle_ = declare_parameter<std::string>("vehicle", "infantry");
+    vehicle_ = declare_parameter<std::string>("vehicle", "sentry");
     model_ = declare_parameter<std::string>("model", "");
     image_dir_ = declare_parameter<std::string>("image_dir", "");
     video_ = declare_parameter<std::string>("video", "");
     rate_hz_ = declare_parameter<double>("rate_hz", 50.0);
+    // 当前单模型输出灯带端点：PnP 物点尺寸是“灯带间距 × 灯带长度”。
+    // 允许参数覆盖，默认值对应本队小装甲板 0.135 × 0.056 m。
+    pnp_width_m_ = declare_parameter<double>("pnp_width_m", 0.135);
+    pnp_height_m_ = declare_parameter<double>("pnp_height_m", 0.056);
     if (model_.empty()) {
       RCLCPP_ERROR(get_logger(), "param 'model' (ONNX path) required");
       throw std::runtime_error("model param required");
+    }
+    if (!std::isfinite(rate_hz_) || rate_hz_ <= 0.0) {
+      RCLCPP_ERROR(get_logger(), "param 'rate_hz' must be positive");
+      throw std::runtime_error("rate_hz must be positive");
+    }
+    if (!std::isfinite(pnp_width_m_) || pnp_width_m_ <= 0.0 ||
+        !std::isfinite(pnp_height_m_) || pnp_height_m_ <= 0.0) {
+      RCLCPP_ERROR(get_logger(),
+                   "params 'pnp_width_m'/'pnp_height_m' must be positive");
+      throw std::runtime_error("pnp keypoint size must be positive");
     }
     profile_ = fe::load_vehicle_profile(vehicle_);
     fe::DetectorConfig config;
     config.name = "armor";
     config.target_class = fe::TargetClass::Armor;
     config.params["pose_model"] = model_;
+    config.params["pnp_width_m"] = std::to_string(pnp_width_m_);
+    config.params["pnp_height_m"] = std::to_string(pnp_height_m_);
     fe::ArmorDetectorOptions det_options =
         fe::ArmorDetectorOptions::from_config(config, profile_);
     det_options.camera_to_gimbal.R = profile_.extrinsics_R;
@@ -175,6 +192,8 @@ private:
 
   std::string vehicle_, model_, image_dir_, video_;
   double rate_hz_;
+  double pnp_width_m_ = 0.135;
+  double pnp_height_m_ = 0.056;
   fe::VehicleProfile profile_;
   std::unique_ptr<fe::ArmorDetector> detector_;
   std::unique_ptr<diesel_vision_tools::MvsCamera> camera_;

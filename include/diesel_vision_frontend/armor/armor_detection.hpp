@@ -20,7 +20,9 @@ struct ArmorDetection {
 };
 
 /// 将模型输出的四个角点整理为 [左上, 右上, 右下, 左下]。
-/// 顺序独立于模型输出顺序；水平/垂直旋转过大的图像仍需由上层核对。
+/// 顺序独立于模型输出顺序，但用图像 y 分上下、x 分左右，只适用于板在图像中
+/// 接近竖直的情况。对小装甲板（0.135 x 0.056 m）roll 超过约
+/// atan(0.056/0.135)=22.5° 时，上下两组会换，需上层改用带 roll 的排序/投影。
 inline std::array<cv::Point2f, 4>
 sort_keypoints_tl_tr_br_bl(std::array<cv::Point2f, 4> points) {
   std::sort(
