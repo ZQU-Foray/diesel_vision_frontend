@@ -24,12 +24,13 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
 
-/// 从 vision.conf 里取 armor.pose_model；找不到返回空串，由调用方报错。
-std::string pose_model_from_config() {
+/// 从 vision.conf 里取指定 key；找不到返回空串。
+std::string vision_conf_value(const std::string &wanted) {
   const char *env = std::getenv("DIESEL_VISION_CONF");
   if (env == nullptr || *env == '\0')
     env = std::getenv("FORAY_VISION_CONF");
@@ -60,10 +61,33 @@ std::string pose_model_from_config() {
     };
     trim(key);
     trim(value);
-    if (key == "armor.pose_model")
+    if (key == wanted)
       return value;
   }
   return {};
+}
+
+/// 从 vision.conf 取灯带端点 PnP 尺寸（米 → 毫米）；缺失或非法返回空。
+std::optional<std::pair<float, float>> pnp_size_from_config() {
+  const std::string w = vision_conf_value("armor.pnp_width_m");
+  const std::string h = vision_conf_value("armor.pnp_height_m");
+  if (w.empty() || h.empty())
+    return std::nullopt;
+  try {
+    const double width_m = std::stod(w);
+    const double height_m = std::stod(h);
+    if (!std::isfinite(width_m) || !std::isfinite(height_m) || width_m <= 0.0 ||
+        height_m <= 0.0)
+      return std::nullopt;
+    return std::pair<float, float>{static_cast<float>(width_m * 1000.0),
+                                   static_cast<float>(height_m * 1000.0)};
+  } catch (const std::exception &) {
+    return std::nullopt;
+  }
+}
+
+std::string pose_model_from_config() {
+  return vision_conf_value("armor.pose_model");
 }
 
 } // namespace
@@ -214,6 +238,9 @@ Options parse_args(int argc, char **argv) {
     else
       throw std::runtime_error("unknown option: " + arg);
   }
+  // PnP 物点尺寸优先取当前模型契约（vision.conf 的 armor.pnp_*），
+  // 没有时再退回档案外轮廓；命令行显式参数永远优先。
+  const auto pnp_from_conf = pnp_size_from_config();
   // 兵种档案：默认 standard3；--no-vehicle 退回 Q-14 之前的老路径。
   // 档案只补命令行没给的值，显式参数永远优先；standard3 的数值与
   // config/calibration.conf 一致，所以默认输出与 Q-14 之前逐位相同。
@@ -237,11 +264,13 @@ Options parse_args(int argc, char **argv) {
     if (!options.calibration.empty() || profile.has_intrinsics()) {
       if (options.armor_width_mm == 0.0F) {
         options.armor_width_mm =
-            static_cast<float>(profile.armor_width_m * 1000.0);
+            pnp_from_conf ? pnp_from_conf->first
+                          : static_cast<float>(profile.armor_width_m * 1000.0);
       }
       if (options.armor_height_mm == 0.0F) {
         options.armor_height_mm =
-            static_cast<float>(profile.armor_height_m * 1000.0);
+            pnp_from_conf ? pnp_from_conf->second
+                          : static_cast<float>(profile.armor_height_m * 1000.0);
       }
     }
     std::cout << profile.describe();
@@ -263,6 +292,12 @@ Options parse_args(int argc, char **argv) {
       std::cout << "[pnp] 禁用：intrinsics_status=" << profile.intrinsics_status
                 << "，缺真实内参（不臆造 fx/fy/cx/cy）\n";
     }
+  }
+  if (options.no_vehicle && !options.calibration.empty()) {
+    if (options.armor_width_mm == 0.0F && pnp_from_conf)
+      options.armor_width_mm = pnp_from_conf->first;
+    if (options.armor_height_mm == 0.0F && pnp_from_conf)
+      options.armor_height_mm = pnp_from_conf->second;
   }
   if (options.pose_model.empty())
     options.pose_model = pose_model_from_config();
@@ -663,8 +698,16 @@ int main(int argc, char **argv) {
       plate_model.radius_m = options.vehicle_radius_mm / 1000.0;
       plate_model.radius_delta_m = options.plate_delta_mm / 1000.0;
       plate_model.height_delta_m = options.plate_height_delta_mm / 1000.0;
-      plate_model.plate_width_m = options.armor_width_mm / 1000.0;
-      plate_model.plate_height_m = options.armor_height_mm / 1000.0;
+      // 四板叠加用整板外轮廓；当前灯带端点模型的 PnP 尺寸是 135x56，
+      // 不能拿它画板的外形。
+      const double plate_width_mm =
+          options.profile.has_value() ? options.profile->armor_width_m * 1000.0
+                                      : options.armor_width_mm;
+      const double plate_height_mm =
+          options.profile.has_value() ? options.profile->armor_height_m * 1000.0
+                                      : options.armor_height_mm;
+      plate_model.plate_width_m = plate_width_mm / 1000.0;
+      plate_model.plate_height_m = plate_height_mm / 1000.0;
       if (!plate_model.usable()) {
         throw std::runtime_error(
             "four-plate model needs positive radius and plate dimensions");
