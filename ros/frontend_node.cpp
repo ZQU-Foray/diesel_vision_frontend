@@ -18,6 +18,7 @@
 #include "diesel_vision_frontend/armor/armor_detector.hpp"
 #include "diesel_vision_frontend/common/detector_registry.hpp"
 #include "diesel_vision_frontend/common/observation.hpp"
+#include "diesel_vision_frontend/common/observation_wire_mapping.hpp"
 #include "diesel_vision_frontend/common/vehicle_profile.hpp"
 #include "mvs_camera.hpp"
 
@@ -41,33 +42,6 @@ namespace fe = diesel_vision_frontend;
 
 namespace diesel_vision_frontend_ros {
 namespace msg = diesel_ros_interfaces_onboard::msg;
-
-std::uint8_t target_type_to_msg(int target_type) {
-  switch (target_type) {
-  case 0:
-    return 1; // SENTRY
-  case 1:
-    return 2; // INFANTRY
-  case 2:
-    return 3; // HEAVY
-  default:
-    return 0; // UNKNOWN
-  }
-}
-
-std::uint8_t armor_color_to_msg(const std::optional<fe::ArmorColor> &color) {
-  if (!color) {
-    return 0;
-  }
-  switch (*color) {
-  case fe::ArmorColor::Red:
-    return 1;
-  case fe::ArmorColor::Blue:
-    return 2;
-  default:
-    return 0;
-  }
-}
 
 class VisionFrontendNode : public rclcpp::Node {
 public:
@@ -183,8 +157,8 @@ private:
       o.confidence = static_cast<float>(obs.confidence);
       o.reprojection_error = static_cast<float>(obs.reprojection_error);
       o.armor_id = static_cast<std::int8_t>(obs.armor_id);
-      o.target_type = target_type_to_msg(obs.target_type);
-      o.armor_color = armor_color_to_msg(obs.armor_color);
+      o.target_type = fe::target_type_to_wire(obs.target_type);
+      o.armor_color = fe::wire_armor_color(obs.armor_color);
       arr.observations.push_back(o);
     }
     pub_->publish(arr);
