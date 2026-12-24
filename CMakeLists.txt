@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.8)
 project(diesel_vision_frontend)
 
 option(DIESEL_VISION_BUILD_ROS_SHELL
-    "Build optional ROS 2 thin shell (sentry); set OFF for infantry/heavy" ON)
+    "Build optional ROS 2 thin shell (sentry only); explicitly set ON for sentry" OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 

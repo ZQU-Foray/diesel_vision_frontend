@@ -182,7 +182,7 @@ colcon build --packages-select diesel_vision_frontend --cmake-args -DCMAKE_BUILD
   --pose-model /path/to/pose.onnx --pattern-model /path/to/pattern.onnx --threads 8
 ```
 
-要看 PnP，再传入与**当前图像分辨率一致**的标定文件，以及**本次目标外轮廓实测**宽高（毫米）：
+要看 PnP，再传入与**当前图像分辨率一致**的标定文件，以及**当前模型四点对应的 PnP 物点尺寸**（毫米）。当前灯带端点模型用灯带间距 × 灯带长度 `135 × 56`；历史外轮廓模型用 `135 × 125`：
 
 ```bash
 ./install/diesel_vision_frontend/lib/diesel_vision_frontend/diesel_vision_frontend_camera_debug \
@@ -198,14 +198,15 @@ colcon build --packages-select diesel_vision_frontend --cmake-args -DCMAKE_BUILD
 git clone git@github.com:ZQU-Foray/diesel_vision_frontend.git
 cd diesel_vision_frontend
 
-# 2. 依赖安装
+# 2. 依赖安装（只在哨兵薄壳环境需要 ROS 2 / onboard / MVS 依赖）
+# 步兵/重装环境不安装 onboard 等 ROS 依赖，也不执行下面涉及 onboard 的 rosdep
 rosdep install -y -r --from-paths . --ignore-src --rosdistro humble
 
-# 3. 构建（哨兵：构建可选 ROS 薄壳，发布 VisionObservationArray）
+# 3. 构建（哨兵：显式打开可选 ROS 薄壳，发布 VisionObservationArray）
 colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DDIESEL_VISION_BUILD_ROS_SHELL=ON
 
-# 3b. 构建（步兵/重装：不构建 ROS 薄壳，核心库仍可运行）
-colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DDIESEL_VISION_BUILD_ROS_SHELL=OFF
+# 3b. 构建（步兵/重装：默认 OFF，不构建 ROS 薄壳，核心库仍可运行）
+colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
 
 # 4. 运行
 # （待装配根就绪后补充）
