@@ -198,17 +198,21 @@ colcon build --packages-select diesel_vision_frontend --cmake-args -DCMAKE_BUILD
 git clone git@github.com:ZQU-Foray/diesel_vision_frontend.git
 cd diesel_vision_frontend
 
-# 2. 依赖安装（只在哨兵薄壳环境需要 ROS 2 / onboard / MVS 依赖）
-# 步兵/重装环境不安装 onboard 等 ROS 依赖，也不执行下面涉及 onboard 的 rosdep
-rosdep install -y -r --from-paths . --ignore-src --rosdistro humble
+# 2. 哨兵环境依赖安装（核心包 + ROS 薄壳包）
+rosdep install -y -r --from-paths diesel_vision_frontend diesel_vision_frontend_ros \
+  --ignore-src --rosdistro humble
+# 步兵/重装环境只安装核心包依赖，不拉取 onboard/ROS 薄壳依赖
+# rosdep install -y -r --from-paths diesel_vision_frontend --ignore-src --rosdistro humble
 
-# 3. 构建（哨兵：显式打开可选 ROS 薄壳，发布 VisionObservationArray）
-# 薄壳依赖不写入核心包 package.xml；哨兵环境需已具备 rclcpp/rclcpp_components/
-# std_msgs/geometry_msgs/diesel_ros_interfaces_onboard，并先构建 onboard 包。
-colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DDIESEL_VISION_BUILD_ROS_SHELL=ON
+# 3. 构建核心库 + 哨兵 ROS 薄壳（哨兵环境）
+# 薄壳在独立 package diesel_vision_frontend_ros，依赖 rclcpp/rclcpp_components/
+# std_msgs/geometry_msgs/diesel_ros_interfaces_onboard；先构建 onboard 包。
+colcon build --symlink-install --packages-select diesel_vision_frontend diesel_vision_frontend_ros \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release
 
-# 3b. 构建（步兵/重装：默认 OFF，不构建 ROS 薄壳，核心库仍可运行）
-colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
+# 3b. 构建（步兵/重装：只构建核心 package，不使用 ROS 运行时）
+colcon build --symlink-install --packages-select diesel_vision_frontend \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release
 
 # 4. 运行
 # （待装配根就绪后补充）
