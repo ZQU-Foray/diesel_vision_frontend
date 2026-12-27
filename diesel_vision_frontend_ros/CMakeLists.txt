@@ -16,8 +16,7 @@ find_library(MVS_LIBRARY MvCameraControl HINTS /opt/MVS/lib/64 $ENV{MVS_HOME}/li
 if(rclcpp_FOUND AND rclcpp_components_FOUND AND std_msgs_FOUND AND geometry_msgs_FOUND
    AND diesel_ros_interfaces_onboard_FOUND AND MVS_INCLUDE_DIR AND MVS_LIBRARY)
   add_library(vision_frontend_component SHARED src/frontend_node.cpp)
-  target_include_directories(vision_frontend_component PRIVATE
-      ${CMAKE_CURRENT_SOURCE_DIR}/../diesel_vision_frontend/tools ${MVS_INCLUDE_DIR})
+  target_include_directories(vision_frontend_component PRIVATE ${MVS_INCLUDE_DIR})
   target_link_libraries(vision_frontend_component
       diesel_vision_frontend::diesel_vision_frontend ${MVS_LIBRARY})
   ament_target_dependencies(vision_frontend_component

@@ -6,7 +6,7 @@
   <description>Foray 视觉感知模块，负责目标检测、位姿解算与态势融合 </description>
 
   <maintainer email="295817059@qq.com">谢佳平</maintainer>
-  <license>TODO</license>
+  <license>Proprietary</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 

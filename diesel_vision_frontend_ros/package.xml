@@ -6,7 +6,7 @@
   <description>哨兵视觉前端 ROS 2 薄壳：相机/回放 → ArmorDetector → VisionObservationArray</description>
 
   <maintainer email="295817059@qq.com">谢佳平</maintainer>
-  <license>TODO</license>
+  <license>Proprietary</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 

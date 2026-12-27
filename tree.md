@@ -7,8 +7,28 @@
 - `diesel_vision_frontend/`：L3 核心算法（检测、PnP、配置、工具、测试）
 - `diesel_vision_frontend_ros/`：哨兵可选 ROS 薄壳（`vision_frontend_node`）
 
-步兵/重装只构建 `diesel_vision_frontend`；哨兵构建两个包。下方旧目录树保留历史记录，
+步兵/重装只构建 `diesel_vision_frontend`；哨兵构建两个包。下方带日期的目录树仅保留历史记录，
 当前构建入口以根 `README.md` 为准。
+
+## 当前目录结构（容器布局）
+
+```text
+.
+├── diesel_vision_frontend/
+│   ├── include/diesel_vision_frontend/
+│   ├── src/
+│   ├── test/
+│   ├── tools/
+│   ├── config/
+│   ├── CMakeLists.txt / package.xml
+│   └── README.md / plan.md / decision.md
+├── diesel_vision_frontend_ros/
+│   ├── src/frontend_node.cpp
+│   ├── CMakeLists.txt / package.xml
+│   └── README.md
+├── README.md / plan.md / decision.md / tree.md
+└── AGENTS.md / .diesel-layer / .github/
+```
 
 ## 2026-12-12 棋盘格命令行
 

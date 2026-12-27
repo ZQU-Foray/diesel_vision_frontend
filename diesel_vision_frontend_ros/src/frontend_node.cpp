@@ -20,7 +20,7 @@
 #include "diesel_vision_frontend/common/observation.hpp"
 #include "diesel_vision_frontend/common/observation_wire_mapping.hpp"
 #include "diesel_vision_frontend/common/vehicle_profile.hpp"
-#include "mvs_camera.hpp"
+#include "diesel_vision_tools/mvs_camera.hpp"
 
 #include "diesel_ros_interfaces_onboard/msg/vision_observation.hpp"
 #include "diesel_ros_interfaces_onboard/msg/vision_observation_array.hpp"

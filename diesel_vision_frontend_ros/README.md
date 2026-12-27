@@ -11,7 +11,8 @@
 - ROS 2 Humble：`rclcpp`、`rclcpp_components`、`std_msgs`、`geometry_msgs`
 - `diesel_ros_interfaces_onboard`
 - `diesel_vision_frontend`
-- MVS SDK（`MvCameraControl.h` / `libMvCameraControl.so`，仅使用相机时必需）
+- MVS SDK（`MvCameraControl.h` / `libMvCameraControl.so`）：本包编译和链接需要；
+  仅回放图片/视频时可不接相机，但当前构建仍链接 MVS 库
 
 ## 构建
 

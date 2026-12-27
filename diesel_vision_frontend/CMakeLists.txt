@@ -74,6 +74,8 @@ install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION bin
 )
 install(DIRECTORY include/ DESTINATION include)
+# 哨兵 ROS 包装配 MVS 取图封装也从已安装 core 读取，不依赖兄弟源码目录。
+install(FILES tools/mvs_camera.hpp DESTINATION include/diesel_vision_tools)
 # 兵种档案随包安装：换兵种只改这里，不改代码
 install(DIRECTORY config/vehicles DESTINATION share/${PROJECT_NAME}/config)
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)

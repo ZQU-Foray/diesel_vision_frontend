@@ -36,7 +36,7 @@ src/
 
 对外输出逐帧 `Observation`（相机系位置、板法向、置信度）；多源融合、跟踪与 `WorldSnapshot` 生成归 `diesel_vision_backend`。
 单模型输出提供兵种候选 `target_type`，不提供稳定局部板号，因此 `armor_id=-1`；后端按几何关联。颜色未经独立验收时为 `Unknown`。
-`target_type` 取值为 `0` 哨兵 / `1` 步兵 / `2` 重装，`-1` 为未知。哨兵、步兵、重装统一使用小装甲板，见 [config/vehicles/README.md](config/vehicles/README.md)。
+`target_type` 取值为 `0` 哨兵 / `1` 步兵 / `2` 重装，`-1` 为未知。哨兵、步兵、重装统一使用小装甲板，见 [config/vehicles/README.md](diesel_vision_frontend/config/vehicles/README.md)。
 位置与法向均在相机坐标系输出；PnP 的相机系旋转先求法向，云台外参只用于独立的云台系结果，不能混用。
 
 ---
@@ -148,7 +148,7 @@ armor.pose_model = /path/pose.onnx
 **`config/vehicles/` 是迁移期副本**：组织规范要求 launch/config 归装配根，兵种档案的
 权威位置应当是 `diesel_robots`。该仓目前只有文档、没有 config 结构，整仓迁走会让前端
 无法独立构建与测试，因此暂留副本，迁移条件与消费方清单见
-[config/vehicles/README.md](config/vehicles/README.md)。
+[config/vehicles/README.md](diesel_vision_frontend/config/vehicles/README.md)。
 
 #### 已知限制（兵种档案）
 
