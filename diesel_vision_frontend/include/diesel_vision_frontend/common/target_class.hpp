@@ -7,7 +7,9 @@
 
 namespace diesel_vision_frontend {
 
-/// 前端可识别的目标类别。新增类别只需扩这个枚举 + 注册一个 detector。
+/// 前端可识别的目标类别。按当前规则，ROS 线缆导出装甲板/前哨站/基地；
+/// 旧能量机关类别保留在内部枚举，但线缆映射 fail-closed 到 UNKNOWN。
+/// 新增类别只需扩这个枚举 + 注册一个 detector。
 enum class TargetClass {
   Armor,
   EnergyMechanism,

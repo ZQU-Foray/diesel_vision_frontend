@@ -15,6 +15,7 @@
 #include <opencv2/imgcodecs.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -38,13 +39,19 @@ struct Options {
   std::string dump_path;
   int max_frames = 0;
   int threads = 0;
+  // PnP 物点尺寸：当前灯带端点模型用“灯带间距 × 灯带长度”=135×56 mm。
+  double pnp_width_mm = 135.0;
+  double pnp_height_mm = 56.0;
 };
 
 constexpr const char *kUsage =
     "用法: diesel_vision_frontend_vehicle_dry_run [--vehicle NAME] "
     "[--no-vehicle] [--pose-model FILE --pattern-model FILE [--images DIR] "
-    "[--max-frames N] [--threads N]] [--dump FILE] [--show-all]\n"
+    "[--max-frames N] [--threads N]] [--dump FILE] [--show-all] "
+    "[--pnp-width-mm N] [--pnp-height-mm N]\n"
     "--vehicle 默认 standard3；--no-vehicle 退回无档案的老路径。\n"
+    "--pnp-width-mm/--pnp-height-mm 为 PnP 四点物距；默认 135×56 mm（小装甲"
+    "灯带端点）。旧外轮廓模型请显式传 135×125。\n"
     "只读配置与离线帧：不开相机、不写模型文件、不下发控制。\n";
 
 Options parse_args(int argc, char **argv) {
@@ -82,12 +89,20 @@ Options parse_args(int argc, char **argv) {
       options.max_frames = std::stoi(value);
     } else if (arg == "--threads") {
       options.threads = std::stoi(value);
+    } else if (arg == "--pnp-width-mm") {
+      options.pnp_width_mm = std::stod(value);
+    } else if (arg == "--pnp-height-mm") {
+      options.pnp_height_mm = std::stod(value);
     } else {
       throw std::runtime_error("unknown option: " + arg);
     }
   }
   if (options.max_frames < 0 || options.threads < 0) {
     throw std::runtime_error("--max-frames/--threads must be non-negative");
+  }
+  if (!std::isfinite(options.pnp_width_mm) || options.pnp_width_mm <= 0.0 ||
+      !std::isfinite(options.pnp_height_mm) || options.pnp_height_mm <= 0.0) {
+    throw std::runtime_error("--pnp-width-mm/--pnp-height-mm must be positive");
   }
   if (!options.image_dir.empty() &&
       !std::filesystem::is_directory(options.image_dir)) {
@@ -165,6 +180,10 @@ int main(int argc, char **argv) {
     if (!options.pattern_model.empty())
       config.params["pattern_model"] = options.pattern_model;
     config.params["intra_op_threads"] = std::to_string(options.threads);
+    config.params["pnp_width_m"] =
+        std::to_string(options.pnp_width_mm / 1000.0);
+    config.params["pnp_height_m"] =
+        std::to_string(options.pnp_height_mm / 1000.0);
 
     diesel_vision_frontend::ArmorDetectorOptions armor_options;
     if (has_profile) {

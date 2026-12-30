@@ -229,10 +229,10 @@ ArmorDetectorOptions::from_config(const DetectorConfig &config) {
   ArmorDetectorOptions options;
   parse_models(config, options);
   load_legacy_calibration(config, options);
-  options.armor_size.width =
-      static_cast<float>(config.double_param("armor_width_m", 0.135));
-  options.armor_size.height =
-      static_cast<float>(config.double_param("armor_height_m", 0.125));
+  options.armor_size.width = static_cast<float>(config.double_param(
+      "pnp_width_m", config.double_param("armor_width_m", 0.135)));
+  options.armor_size.height = static_cast<float>(config.double_param(
+      "pnp_height_m", config.double_param("armor_height_m", 0.125)));
   if (options.armor_size.width <= 0.0F || options.armor_size.height <= 0.0F) {
     throw std::invalid_argument(
         "detector 'armor' armor sizes must be positive");
@@ -265,8 +265,17 @@ ArmorDetectorOptions::from_config(const DetectorConfig &config,
   options.camera_height = profile.camera_height;
   options.pose_geometry = letterbox_from_profile(profile);
   options.pattern_geometry = letterbox_from_profile(profile);
-  options.armor_size.width = static_cast<float>(profile.armor_width_m);
-  options.armor_size.height = static_cast<float>(profile.armor_height_m);
+  // 灯带端点模型与 2026 外轮廓模型共用档案；PnP 物点尺寸允许单独覆盖。
+  options.armor_size.width = static_cast<float>(
+      config.double_param("pnp_width_m", profile.armor_width_m));
+  options.armor_size.height = static_cast<float>(
+      config.double_param("pnp_height_m", profile.armor_height_m));
+  if (!std::isfinite(options.armor_size.width) ||
+      !std::isfinite(options.armor_size.height) ||
+      options.armor_size.width <= 0.0F || options.armor_size.height <= 0.0F) {
+    throw std::invalid_argument("detector 'armor' PnP keypoint sizes "
+                                "(pnp_width_m/pnp_height_m) must be positive");
+  }
   if (profile.has_intrinsics()) {
     options.camera_matrix = profile.camera_matrix.clone();
     options.distortion = profile.distortion.clone();
@@ -380,9 +389,15 @@ std::vector<Observation> ArmorDetector::detect(const cv::Mat &bgr_image,
     if (armor.corners.size() != 4) {
       continue; // 四点不完整的候选不做位姿，也不进入逐帧契约
     }
+    // 模型关键点顺序不等于 PnP 的 TL/TR/BR/BL；在边界只排序一次，
+    // 后续 PnP 与对外 Observation 共用同一组有序角点。
+    const std::array<cv::Point2f, 4> sorted =
+        sort_keypoints_tl_tr_br_bl({armor.corners[0], armor.corners[1],
+                                    armor.corners[2], armor.corners[3]});
+    const std::vector<cv::Point2f> corners(sorted.begin(), sorted.end());
     Observation observation;
     observation.target_class = TargetClass::Armor;
-    observation.corners = to_corner_array(armor.corners);
+    observation.corners = to_corner_array(corners);
     observation.confidence = armor.confidence;
     observation.stamp_ns = stamp_ns;
     observation.source =
@@ -392,7 +407,7 @@ std::vector<Observation> ArmorDetector::detect(const cv::Mat &bgr_image,
     observation.armor_color = armor.color;
     if (solver != nullptr) {
       const PnPResult pose =
-          solver->solve(to_armor_corners(armor.corners), options_.armor_size);
+          solver->solve(to_armor_corners(corners), options_.armor_size);
       observation.reprojection_error = pose.reprojection_error;
       // 有效性由纯函数统一判定：位置可用(pose_valid)与法向可信
       // (normal_valid) 是两层独立口径，不再用"重投影误差 0"当哨兵。
