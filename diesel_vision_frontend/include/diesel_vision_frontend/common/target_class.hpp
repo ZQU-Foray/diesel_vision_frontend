@@ -7,7 +7,8 @@
 
 namespace diesel_vision_frontend {
 
-/// 前端可识别的目标类别。新增类别只需扩这个枚举 + 注册一个 detector。
+/// 前端可识别的目标类别。RMUL 3V3 当前只识别装甲板；其余为旧 RMUC/SP 扩展，
+/// ROS 线缆映射 fail-closed 到 UNKNOWN。新增类别只需扩这个枚举 + 注册一个 detector。
 enum class TargetClass {
   Armor,
   EnergyMechanism,

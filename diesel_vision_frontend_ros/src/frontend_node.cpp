@@ -141,7 +141,7 @@ private:
     arr.source = static_cast<std::uint8_t>(fe::ObservationSource::OwnCamera);
     for (const auto &obs : observations) {
       msg::VisionObservation o;
-      o.target_class = static_cast<std::uint8_t>(obs.target_class);
+      o.target_class = fe::target_class_to_wire(obs.target_class);
       o.pose_valid = obs.pose_valid;
       o.normal_valid = obs.normal_valid;
       if (obs.pose_valid) {
