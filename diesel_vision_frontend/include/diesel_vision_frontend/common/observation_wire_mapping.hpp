@@ -24,7 +24,8 @@ inline std::uint8_t target_type_to_wire(int target_type) {
 }
 
 /// 内部 TargetClass 与 VisionObservation 线缆枚举的映射。
-/// RMUL 3V3 只有装甲板；其余内部类别（旧 RMUC/SP 扩展）一律 fail-closed 到 UNKNOWN(0)。
+/// RMUL 3V3 只有装甲板；其余内部类别（旧 RMUC/SP 扩展）一律 fail-closed 到
+/// UNKNOWN(0)。
 inline std::uint8_t target_class_to_wire(TargetClass target_class) {
   return target_class == TargetClass::Armor ? 1 : 0;
 }

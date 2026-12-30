@@ -4,9 +4,9 @@
 
 namespace {
 using diesel_vision_frontend::ArmorColor;
-using diesel_vision_frontend::TargetClass;
 using diesel_vision_frontend::target_class_to_wire;
 using diesel_vision_frontend::target_type_to_wire;
+using diesel_vision_frontend::TargetClass;
 using diesel_vision_frontend::wire_armor_color;
 } // namespace
 
