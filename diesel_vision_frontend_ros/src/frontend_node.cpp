@@ -4,7 +4,7 @@
 //
 // 契约（diesel_ros_interfaces_onboard/msg/VisionObservationArray.msg）：
 // - header.frame_id = camera_optical_frame；header.stamp 用 ROS 时钟。
-// - 数组级 source = 0（自身相机）；每条观测带 target_type / armor_color /
+// - 每条观测带 target_type / armor_color /
 //   pose_valid / normal_valid 等字段。
 // - 内部 C++ 枚举：target_type -1/0/1/2，armor_color Blue/Red/Unknown；
 //   消息层按 fail-closed 映射：target_type 0 unknown/1 sentry/2 infantry/3
@@ -138,7 +138,6 @@ private:
     msg::VisionObservationArray arr;
     arr.header.stamp = stamp;
     arr.header.frame_id = "camera_optical_frame";
-    arr.source = static_cast<std::uint8_t>(fe::ObservationSource::OwnCamera);
     for (const auto &obs : observations) {
       msg::VisionObservation o;
       o.target_class = fe::target_class_to_wire(obs.target_class);
