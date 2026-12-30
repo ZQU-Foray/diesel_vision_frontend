@@ -18,12 +18,12 @@ TEST(ObservationWireMapping, UnknownTargetTypeFailsClosed) {
   EXPECT_EQ(target_type_to_wire(2), 3);
 }
 
-TEST(ObservationWireMapping, RmulOnlyArmorTargetClass) {
+TEST(ObservationWireMapping, RmucTargetClasses) {
   EXPECT_EQ(target_class_to_wire(TargetClass::Armor), 1);
-  EXPECT_EQ(target_class_to_wire(TargetClass::Unknown), 0);
+  EXPECT_EQ(target_class_to_wire(TargetClass::Outpost), 2);
+  EXPECT_EQ(target_class_to_wire(TargetClass::Base), 3);
   EXPECT_EQ(target_class_to_wire(TargetClass::EnergyMechanism), 0);
-  EXPECT_EQ(target_class_to_wire(TargetClass::Outpost), 0);
-  EXPECT_EQ(target_class_to_wire(TargetClass::Base), 0);
+  EXPECT_EQ(target_class_to_wire(TargetClass::Unknown), 0);
 }
 
 TEST(ObservationWireMapping, ArmorColorUsesWireEnumValues) {

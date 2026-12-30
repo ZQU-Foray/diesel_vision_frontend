@@ -24,10 +24,19 @@ inline std::uint8_t target_type_to_wire(int target_type) {
 }
 
 /// 内部 TargetClass 与 VisionObservation 线缆枚举的映射。
-/// RMUL 3V3 只有装甲板；其余内部类别（旧 RMUC/SP 扩展）一律 fail-closed 到
+/// RMUC 当前目标：装甲板/前哨站/基地；其余（含旧能量机关）fail-closed 到
 /// UNKNOWN(0)。
 inline std::uint8_t target_class_to_wire(TargetClass target_class) {
-  return target_class == TargetClass::Armor ? 1 : 0;
+  switch (target_class) {
+  case TargetClass::Armor:
+    return 1;
+  case TargetClass::Outpost:
+    return 2;
+  case TargetClass::Base:
+    return 3;
+  default:
+    return 0;
+  }
 }
 
 /// 内部 ArmorColor（Blue/Red/Unknown）与线缆颜色枚举的映射。
